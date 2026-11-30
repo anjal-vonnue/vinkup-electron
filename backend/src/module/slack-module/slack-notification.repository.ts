@@ -128,6 +128,18 @@ export class SlackNotificationRepository {
     });
   };
 
+  /**
+   * Removes only delivered rows whose `sent_at` is older than the cutoff.
+   * Pending, processing and failed rows are never touched by retention sweeps.
+   */
+  deleteSentBefore = (sentBefore: Date) =>
+    prisma.slack_notification_outbox.deleteMany({
+      where: {
+        status: slack_notification_status.SENT,
+        sent_at: { lt: sentBefore },
+      },
+    });
+
   markRetry = async (id: string, nextRetryAt: Date, lastError: string) => {
     return prisma.slack_notification_outbox.update({
       where: { id },
