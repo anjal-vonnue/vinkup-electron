@@ -14,6 +14,8 @@ enter tokens.
    database transaction as the submission. No Slack API call is made from the request.
 4. A background worker claims pending records, posts the message with `chat.postMessage`, and
    records `SENT`, `FAILED`, or a future retry time.
+5. A daily cleanup sweep removes delivered records once they are older than the retention window;
+   undelivered records are never removed by this sweep.
 
 Leave notifications are queued only after a new leave request is successfully created. Approving or
 rejecting a leave request never queues a Slack notification. If Slack is disabled, the trainee has
@@ -70,6 +72,9 @@ Add these to `backend/.env` (see `backend/.env.example`):
 ```env
 SLACK_ENABLED=false
 SLACK_BOT_TOKEN=
+# Optional outbox retention settings (milliseconds):
+# SLACK_NOTIFICATION_CLEANUP_INTERVAL_MS=86400000
+# SLACK_NOTIFICATION_RETENTION_MS=604800000
 ```
 
 - `SLACK_ENABLED` defaults to `false`. Accepted true values: `true`, `1`; false values: `false`,
@@ -77,6 +82,11 @@ SLACK_BOT_TOKEN=
 - When enabled, `SLACK_BOT_TOKEN` must contain the shared bot token; startup fails with a clear
   validation error otherwise.
 - When disabled, no Slack credentials are needed and the worker does not start.
+- `SLACK_NOTIFICATION_CLEANUP_INTERVAL_MS` controls how often the outbox sweep runs; it defaults to
+  `86400000` (24 hours) and must be a positive integer.
+- `SLACK_NOTIFICATION_RETENTION_MS` controls how long delivered notifications are kept; it defaults
+  to `604800000` (7 days) and must be a non-negative integer.
+- The cleanup sweep does not call Slack, so it runs even when `SLACK_ENABLED=false`.
 - The bot token is never returned by any API and is never sent to the frontend.
 
 ## Outbox and retries
@@ -96,6 +106,24 @@ and `leave_request:<request-id>` for leave requests, so the same event cannot be
   etc.) and attempts beyond `max_attempts` (default 5) are marked `FAILED` and kept for inspection.
 - **Restart recovery:** expired `PROCESSING` leases are returned to `PENDING` on worker startup.
 - The worker starts when the backend listens and stops gracefully on `SIGINT`/`SIGTERM`.
+
+## Retention and cleanup
+
+Delivered notifications remain available for **7 days** after `sent_at` and are then removed by a
+periodic sweep:
+
+- The sweep runs immediately when the backend starts and then once every **24 hours**. It deletes
+  only `SENT` rows whose `sent_at` is older than the retention period, and logs how many rows were
+  removed.
+- `PENDING`, `PROCESSING`, and `FAILED` rows are never deleted by retention, so retries and failed
+  deliveries keep working exactly as before. `markSent()` still records `SENT` and does not delete
+  anything.
+- The retention reference is `sent_at`, not `created_at`: a row queued long ago but delivered
+  recently stays until its delivery ages past the window.
+- Both the interval and the retention period are configurable (see **Backend environment**). A
+  failed sweep is logged and retried on the next tick; it cannot take the backend down. The
+  scheduler stops gracefully on `SIGINT`/`SIGTERM` and never runs two sweeps at once in one backend
+  process.
 
 ## Message contents
 
