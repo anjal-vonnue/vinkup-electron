@@ -7,7 +7,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TerminalExitEvent, WorkspaceEvent } from '@itp/types';
 import { bundleModule, resolveWorkspacePath } from './bundler';
-import { WorkspaceManager } from './manager';
+import { WorkspaceManager, type WorkspaceInstaller } from './manager';
 import {
   isIgnoredPath,
   isSafeRelativePath,
@@ -80,6 +80,34 @@ async function managerWithRegistration() {
     },
   });
   return { manager, events, registrations };
+}
+
+/** A deterministic npm stand-in for dependency-cache tests. */
+function countingInstaller(
+  run: (cwd: string) => void | Promise<void> = () => undefined,
+  exitCode = 0
+) {
+  let calls = 0;
+  const installer: WorkspaceInstaller = ({ cwd }) => {
+    calls += 1;
+    let settle!: (result: { exitCode: number }) => void;
+    const exit = new Promise<{ exitCode: number }>((resolve) => {
+      settle = resolve;
+    });
+    void Promise.resolve()
+      .then(() => run(cwd))
+      .then(
+        () => settle({ exitCode }),
+        () => settle({ exitCode: 1 })
+      );
+    return { exit, stop: () => settle({ exitCode: 137 }) };
+  };
+  return {
+    installer,
+    get calls(): number {
+      return calls;
+    },
+  };
 }
 
 function dropDatabases(taskId: string): void {
@@ -346,42 +374,51 @@ describe('WorkspaceManager', () => {
     await expect(readFile(path.join(root, 'index.html'), 'utf8')).rejects.toThrow();
   });
 
-  it('skips npm install when the same package.json was already installed in this session', async () => {
+  it('reuses npm-installed dependencies after the workspace session is recreated', async () => {
     const baseDir = await temporaryRoot();
     const events: WorkspaceEvent[] = [];
-    const manager = new WorkspaceManager({
+    const recorder = countingInstaller(async (cwd) => {
+      await mkdir(path.join(cwd, 'node_modules', 'axios'), { recursive: true });
+      await writeFile(path.join(cwd, 'package-lock.json'), '{"lockfileVersion":3}');
+    });
+    const callbacks = {
       baseDir,
-      emitEvent: (event) => events.push(event),
+      emitEvent: (event: WorkspaceEvent) => events.push(event),
       emitTerminalData: () => undefined,
       emitTerminalExit: () => undefined,
-    });
-    await manager.open({
-      taskId: 'task_install',
-      files: {
-        'package.json': JSON.stringify({ name: 'task-install', version: '1.0.0' }),
-        'index.js': 'console.log(1)\n',
-      },
-    });
-
+      installer: recorder.installer,
+    };
+    const files = {
+      'package.json': JSON.stringify({ name: 'task-install', version: '1.0.0' }),
+      'index.js': 'console.log(1)\n',
+    };
     const exited = () =>
       events.filter((event) => event.type === 'run-exited' && event.kind === 'install');
 
-    await manager.install('task_install');
-    await vi.waitFor(() => expect(exited()).toHaveLength(1), { timeout: 60_000 });
+    const first = new WorkspaceManager(callbacks);
+    await first.open({ taskId: 'task_install', files });
+    await first.install('task_install');
+    await vi.waitFor(() => expect(exited()).toHaveLength(1), { timeout: 5_000 });
     expect(exited()[0]).toMatchObject({ exitCode: 0 });
+    expect(recorder.calls).toBe(1);
 
-    // npm writes a lockfile every time it runs, so removing it makes the second call
-    // observable: if install ran again, the file would be back.
-    const lockfile = path.join(baseDir, 'task_install', 'package-lock.json');
-    await rm(lockfile, { force: true });
+    const cacheNodeModules = path.join(
+      baseDir,
+      '.dependency-cache',
+      'task_install',
+      'node_modules'
+    );
+    await expect(stat(path.join(cacheNodeModules, 'axios'))).resolves.toBeDefined();
 
-    // Returning from another section mounts the runtime again and asks for install again.
-    await manager.install('task_install');
+    await first.close('task_install');
+    const second = new WorkspaceManager(callbacks);
+    await second.open({ taskId: 'task_install', files });
+    await second.install('task_install');
     await vi.waitFor(() => expect(exited()).toHaveLength(2), { timeout: 5_000 });
     expect(exited()[1]).toMatchObject({ exitCode: 0 });
-    await expect(stat(lockfile)).rejects.toThrow();
-
-    await manager.close('task_install');
+    // A fresh session and fresh workspace, but the persistent cache makes npm unnecessary.
+    expect(recorder.calls).toBe(1);
+    await second.close('task_install');
   });
 
   it('refuses to open the same task twice with a bad id', async () => {

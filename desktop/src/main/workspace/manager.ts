@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   MAX_TERMINALS_PER_TASK,
@@ -14,6 +13,7 @@ import { hostProcessEnv, resolveHostEnvironment, type HostEnvironment } from './
 import {
   defaultRuntimeVersion,
   DependencyCacheManager,
+  readDependencyDefinitions,
   runtimeVersionForNode,
 } from './dependencyCache';
 import {
@@ -35,6 +35,7 @@ import {
   spawnWorkspaceProcess,
   waitForPort,
   type PortWatcher,
+  type ProcessStream,
   type WorkspaceProcess,
 } from './process';
 import { openTerminal, type TerminalProcess } from './pty';
@@ -84,9 +85,10 @@ type WorkspaceSession = {
   staticPreviewDisposer: (() => void) | null;
   terminals: Map<string, TerminalEntry>;
   nextTerminalNumber: number;
-  install: WorkspaceProcess | null;
-  /** package.json that the last successful `npm install` covered, so it can be skipped. */
-  installedPackageJson: string | null;
+  install: WorkspaceInstallProcess | null;
+  /** Cache-locked install work; duplicated requests join the one already running. */
+  installWork: Promise<void> | null;
+  installAbort: AbortController | null;
   run: WorkspaceRun | null;
   /** localhost ports that currently accept connections, with the terminal that found them. */
   servers: Map<number, ServerEntry>;
@@ -96,6 +98,16 @@ type WorkspaceSession = {
   database: PostgresEnvironment | null;
   closed: boolean;
 };
+
+/** Tests substitute a deterministic installer; production uses npm install. */
+export type WorkspaceInstallProcess = Pick<WorkspaceProcess, 'exit' | 'stop'>;
+
+export type WorkspaceInstaller = (options: {
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  onOutput: (stream: ProcessStream, data: string) => void;
+  onError: (message: string) => void;
+}) => WorkspaceInstallProcess;
 
 export type WorkspaceManagerCallbacks = {
   baseDir: string;
@@ -107,6 +119,7 @@ export type WorkspaceManagerCallbacks = {
   /** Injectable so tests can use a temporary root without Electron's app.getPath. */
   dependencyCache?: DependencyCacheManager;
   cacheRoot?: string;
+  installer?: WorkspaceInstaller;
 };
 
 export function assertTaskId(value: unknown): string {
@@ -120,20 +133,30 @@ function stripAnsi(text: string): string {
   return text.replace(ANSI_PATTERN, '');
 }
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function npmInstall(options: Parameters<WorkspaceInstaller>[0]): WorkspaceInstallProcess {
+  return spawnWorkspaceProcess({
+    ...options,
+    command: 'npm',
+    args: ['install', '--no-audit', '--no-fund'],
+  });
 }
 
-/**
- * The package.json currently on disk. A workspace folder survives ordinary navigation, so
- * this marks which dependency set the last successful `npm install` covered.
- */
-async function packageJsonOnDisk(root: string): Promise<string | null> {
-  try {
-    return await readFile(path.join(root, 'package.json'), 'utf8');
-  } catch {
-    return null;
-  }
+function onInstallError(
+  emitEvent: (event: WorkspaceEvent) => void,
+  taskId: string,
+  message: string
+): void {
+  emitEvent({
+    type: 'run-output',
+    taskId,
+    kind: 'install',
+    stream: 'stderr',
+    data: `${message}\n`,
+  });
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /**
@@ -258,7 +281,8 @@ export class WorkspaceManager {
           terminals: new Map(),
           nextTerminalNumber: 1,
           install: null,
-          installedPackageJson: null,
+          installWork: null,
+          installAbort: null,
           run: null,
           servers: new Map(),
           portMonitors: new Map(),
@@ -348,45 +372,68 @@ export class WorkspaceManager {
     const taskId = assertTaskId(taskIdValue);
     return this.exclusive(taskId, async () => {
       const session = this.requireSession(taskId);
-      if (session.install) return;
-
-      const packageJson = await packageJsonOnDisk(session.root);
-      if (packageJson !== null && packageJson === session.installedPackageJson) {
-        // The trainee visited another section and came back: the folder and node_modules
-        // are still here, so report the existing install as done instead of running it again.
-        this.callbacks.emitEvent({ type: 'run-exited', taskId, kind: 'install', exitCode: 0 });
-        return;
-      }
+      if (session.install || session.installWork) return;
 
       const host = await resolveHostEnvironment();
-      if (!session.closed) {
-        const process = spawnWorkspaceProcess({
-          cwd: session.root,
-          command: 'npm',
-          args: ['install', '--no-audit', '--no-fund'],
-          env: this.environmentFor(session, host),
-          onOutput: (stream, data) => {
+      const work = this.dependencyCache.withLock(taskId, async () => {
+        if (session.closed) return;
+        // Re-read under the lock: another session may have installed while this
+        // request waited, or the trainee may have edited package.json meanwhile.
+        const definitions = await readDependencyDefinitions(session.root);
+        if (await this.dependencyCache.isUpToDate(taskId, definitions)) {
+          // Reopened task with unchanged dependencies: no npm, no download, works offline.
+          this.emitInstallExited(session, 0);
+          return;
+        }
+
+        const onOutput = (stream: ProcessStream, data: string): void => {
+          if (!session.closed) {
             this.callbacks.emitEvent({ type: 'run-output', taskId, kind: 'install', stream, data });
-          },
-          onError: (message) => {
-            this.callbacks.emitEvent({
-              type: 'run-output',
-              taskId,
-              kind: 'install',
-              stream: 'stderr',
-              data: `${message}\n`,
-            });
-          },
-        });
+          }
+        };
+        const onError = (message: string): void => {
+          onOutput('stderr', `${message}\n`);
+        };
+        const options = {
+          cwd: session.root,
+          env: this.environmentFor(session, host),
+          onOutput,
+          onError,
+        };
+        const process = this.callbacks.installer
+          ? this.callbacks.installer(options)
+          : npmInstall(options);
         session.install = process;
 
-        void process.exit.then(({ exitCode }) => {
-          if (session.install === process) session.install = null;
-          if (exitCode === 0) session.installedPackageJson = packageJson;
+        const { exitCode } = await process.exit;
+        if (session.install === process) session.install = null;
+        if (exitCode === 0) {
+          // npm may have rewritten the lockfile; cache exactly what succeeded.
+          await this.dependencyCache.finishInstall(taskId, session.root);
+        }
+        this.emitInstallExited(session, exitCode);
+      });
+      session.installWork = work;
+      void work
+        .catch((error: unknown) => {
           if (session.closed) return;
-          this.callbacks.emitEvent({ type: 'run-exited', taskId, kind: 'install', exitCode });
+          const message = error instanceof Error ? error.message : String(error);
+          onInstallError(this.callbacks.emitEvent, taskId, message);
+          this.emitInstallExited(session, 1);
+        })
+        .finally(() => {
+          if (session.installWork === work) session.installWork = null;
         });
-      }
+    });
+  }
+
+  private emitInstallExited(session: WorkspaceSession, exitCode: number): void {
+    if (session.closed) return;
+    this.callbacks.emitEvent({
+      type: 'run-exited',
+      taskId: session.taskId,
+      kind: 'install',
+      exitCode,
     });
   }
 

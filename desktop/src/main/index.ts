@@ -325,6 +325,7 @@ function sendToRenderer(channel: string, payload: unknown): void {
 function createWorkspaceManager(): WorkspaceManager {
   return new WorkspaceManager({
     baseDir: path.join(app.getPath('userData'), 'workspaces'),
+    cacheRoot: path.join(app.getPath('userData'), 'dependency-cache'),
     emitEvent: (event) => {
       sendToRenderer('workspace:event', event);
       // A dev server started in the task terminal is one more local port the

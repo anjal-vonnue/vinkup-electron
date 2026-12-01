@@ -341,6 +341,36 @@ export class DependencyCacheManager {
     }
   }
 
+  /**
+   * Runs after npm exits successfully: the definition files it may have just
+   * updated are copied into the cache, and only then is metadata marked ready.
+   */
+  async finishInstall(taskIdValue: unknown, workspaceRoot: string): Promise<void> {
+    const taskId = assertTaskIdValue(taskIdValue);
+    try {
+      await this.ensureLink(taskId, workspaceRoot);
+    } catch (error) {
+      console.warn(`[workspace] Could not re-link dependency cache for ${taskId}`, error);
+      return;
+    }
+    const definitions = await readDependencyDefinitions(workspaceRoot);
+    const cacheDir = this.cacheDirFor(taskId);
+    if (definitions.packageJson !== null) {
+      await writeFileAtomic(path.join(cacheDir, 'package.json'), definitions.packageJson);
+    }
+    if (definitions.lockfile !== null) {
+      await writeFileAtomic(path.join(cacheDir, 'package-lock.json'), definitions.lockfile);
+    }
+    const now = this.now().toISOString();
+    await this.writeMetadata(taskId, {
+      ...this.metadataForNewCache(taskId),
+      ...definitionHashes(definitions),
+      lastUsedAt: now,
+      lastInstalledAt: now,
+      status: 'ready',
+    });
+  }
+
   /** Takes a per-cache lock. Always released, including on error or abort. */
   async withLock<T>(
     taskIdValue: unknown,
