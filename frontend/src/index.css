@@ -119,6 +119,7 @@
   --color-overlay-highlight-9: #00000008;
   --color-overlay-highlight-15: #00000026;
   --color-overlay-scrim: #00000066;
+  --color-overlay-loader: #f8fafc;
 
   /* Misc */
   --color-generated-fill-cebdff: #cebdff;
@@ -254,6 +255,7 @@
   --color-overlay-highlight-9: #ffffff17;
   --color-overlay-highlight-15: #ffffff26;
   --color-overlay-scrim: #0d111acc;
+  --color-overlay-loader: #0d111acc;
 
   /* Generated colors */
   --color-generated-fill-cebdff: #cebdff;
@@ -337,6 +339,7 @@ html,
 body,
 #root {
   height: 100%;
+  scrollbar-gutter: stable;
 }
 
 html {

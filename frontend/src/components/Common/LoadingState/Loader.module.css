@@ -8,7 +8,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--color-overlay-scrim);
+  background: var(--color-overlay-loader);
 }
 
 /* Covers the whole screen */

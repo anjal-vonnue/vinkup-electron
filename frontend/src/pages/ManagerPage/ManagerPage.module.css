@@ -16,7 +16,7 @@
   max-width: 1180px;
   margin: 0 auto;
   padding: 20px 24px 28px;
-  scrollbar-width: none;
+  /* scrollbar-width: none; */
   -ms-overflow-style: none;
 }
 
