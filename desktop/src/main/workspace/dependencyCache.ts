@@ -1,5 +1,16 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, rm, stat } from 'node:fs/promises';
+import {
+  lstat,
+  mkdir,
+  readFile,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  stat,
+  symlink,
+  unlink,
+} from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from './files';
 import { TASK_ID_PATTERN } from './paths';
@@ -49,12 +60,42 @@ export type CleanupReport = {
   reclaimedBytes: number;
 };
 
+/** The workspace only holds a link; this is how the link itself is made. */
+export type CacheRestoreResult = {
+  linked: boolean;
+  upToDate: boolean;
+  metadata: CacheMetadata | null;
+  reason: 'ready' | 'changed' | 'invalid';
+};
+
 const STATUSES: readonly CacheStatus[] = ['empty', 'installing', 'ready', 'dirty'];
 
 /** Node's ABI is what actually decides whether a native module can be reused. */
-export function defaultRuntimeVersion(): string {
+export function runtimeVersionForNode(nodeVersion: string): string {
   const electron = process.versions.electron ? `-electron-${process.versions.electron}` : '';
-  return `node-${process.version}-abi-${process.versions.modules}${electron}`;
+  return `node-${nodeVersion}-abi-${process.versions.modules}${electron}`;
+}
+
+export function defaultRuntimeVersion(): string {
+  return runtimeVersionForNode(process.version);
+}
+
+/** Windows junctions need no elevation; POSIX uses a normal directory symlink. */
+export function linkTypeForPlatform(platform: NodeJS.Platform): 'junction' | 'dir' {
+  return platform === 'win32' ? 'junction' : 'dir';
+}
+
+/** Reads the files npm consults, tolerating a task with no package manifest. */
+export async function readDependencyDefinitions(
+  workspaceRoot: string
+): Promise<DependencyDefinitions> {
+  const packageJson = await readFile(path.join(workspaceRoot, 'package.json'), 'utf8').catch(
+    () => null
+  );
+  const lockfile = await readFile(path.join(workspaceRoot, 'package-lock.json'), 'utf8').catch(
+    () => null
+  );
+  return { packageJson, lockfile };
 }
 
 /**
@@ -130,7 +171,7 @@ export class DependencyCacheManager {
   private readonly cacheRoot: string;
   private readonly platform: NodeJS.Platform;
   private readonly architecture: string;
-  private readonly runtimeVersion: string;
+  private runtimeVersion: string;
   private readonly now: () => Date;
   /** One chain per cache: installs for the same task never overlap. */
   private readonly locks = new Map<string, Promise<unknown>>();
@@ -142,6 +183,11 @@ export class DependencyCacheManager {
     this.architecture = options.architecture ?? process.arch;
     this.runtimeVersion = options.runtimeVersion ?? defaultRuntimeVersion();
     this.now = options.now ?? (() => new Date());
+  }
+
+  /** Pins compatibility to the Node that the trainee's npm actually uses. */
+  setRuntimeVersion(runtimeVersion: string): void {
+    this.runtimeVersion = runtimeVersion;
   }
 
   cacheDirFor(taskIdValue: unknown): string {
@@ -193,6 +239,87 @@ export class DependencyCacheManager {
       metadata.architecture === this.architecture &&
       metadata.runtimeVersion === this.runtimeVersion
     );
+  }
+
+  /**
+   * Links the cached `node_modules` into a freshly materialized workspace and
+   * restores the lockfile npm needs for an offline-friendly reinstall. A cache
+   * problem is reported, never allowed to damage the workspace's own files.
+   */
+  async restore(
+    taskIdValue: unknown,
+    workspaceRoot: string,
+    definitions?: DependencyDefinitions
+  ): Promise<CacheRestoreResult> {
+    const taskId = assertTaskIdValue(taskIdValue);
+    const metadata = await this.readMetadata(taskId);
+    let linked = false;
+    try {
+      linked = await this.ensureLink(taskId, workspaceRoot);
+      await this.restoreLockfile(taskId, workspaceRoot);
+    } catch (error) {
+      console.warn(`[workspace] Could not restore dependency cache for ${taskId}`, error);
+      return { linked: false, upToDate: false, metadata, reason: 'invalid' };
+    }
+
+    const current = definitions ?? (await readDependencyDefinitions(workspaceRoot));
+    const upToDate = linked && (await this.isUpToDate(taskId, current));
+    if (metadata !== null) {
+      const touched: CacheMetadata = { ...metadata, lastUsedAt: this.now().toISOString() };
+      await this.writeMetadata(taskId, touched).catch((error: unknown) => {
+        console.warn(`[workspace] Could not update dependency cache usage for ${taskId}`, error);
+      });
+    }
+    return {
+      linked,
+      upToDate,
+      metadata,
+      reason: upToDate ? 'ready' : metadata === null ? 'invalid' : 'changed',
+    };
+  }
+
+  /** Removes only the workspace link, leaving the cached directory untouched. */
+  async detach(taskIdValue: unknown, workspaceRoot: string): Promise<void> {
+    assertTaskIdValue(taskIdValue);
+    const link = path.join(workspaceRoot, 'node_modules');
+    const info = await lstat(link).catch(() => null);
+    if (info?.isSymbolicLink()) await unlink(link).catch(() => undefined);
+  }
+
+  private async ensureLink(taskId: string, workspaceRoot: string): Promise<boolean> {
+    const target = this.nodeModulesDirFor(taskId);
+    const link = path.join(workspaceRoot, 'node_modules');
+    await mkdir(this.cacheDirFor(taskId), { recursive: true });
+    await mkdir(target, { recursive: true });
+
+    const info = await lstat(link).catch(() => null);
+    if (info?.isSymbolicLink()) {
+      const current = await realpath(link).catch(() => null);
+      const expected = await realpath(target).catch(() => path.resolve(target));
+      if (current === expected) return true;
+      await unlink(link);
+    } else if (info?.isDirectory()) {
+      // npm (or another tool) replaced the link with a real folder: keep what it
+      // installed and move it into the cache before re-linking.
+      await moveDirectoryContents(link, target);
+      await rm(link, { recursive: true, force: true });
+    } else if (info !== null) {
+      // A regular file at node_modules is not ours to delete.
+      return false;
+    }
+
+    await symlink(target, link, linkTypeForPlatform(this.platform));
+    return true;
+  }
+
+  private async restoreLockfile(taskId: string, workspaceRoot: string): Promise<void> {
+    const lockfile = path.join(workspaceRoot, 'package-lock.json');
+    if ((await readFile(lockfile, 'utf8').catch(() => null)) !== null) return;
+    const cached = await readFile(
+      path.join(this.cacheDirFor(taskId), 'package-lock.json'),
+      'utf8'
+    ).catch(() => null);
+    if (cached !== null) await writeFileAtomic(lockfile, cached);
   }
 
   /** True only for a complete install of exactly these definitions on this runtime. */
@@ -249,6 +376,16 @@ export class DependencyCacheManager {
 
   async clearCacheDir(taskId: string): Promise<void> {
     await rm(this.cacheDirFor(taskId), { recursive: true, force: true });
+  }
+}
+
+async function moveDirectoryContents(source: string, destination: string): Promise<void> {
+  await mkdir(destination, { recursive: true });
+  for (const entry of await readdir(source)) {
+    const from = path.join(source, entry);
+    const to = path.join(destination, entry);
+    await rm(to, { recursive: true, force: true });
+    await rename(from, to);
   }
 }
 

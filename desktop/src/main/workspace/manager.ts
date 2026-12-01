@@ -12,6 +12,11 @@ import {
 } from '@itp/types';
 import { hostProcessEnv, resolveHostEnvironment, type HostEnvironment } from './env';
 import {
+  defaultRuntimeVersion,
+  DependencyCacheManager,
+  runtimeVersionForNode,
+} from './dependencyCache';
+import {
   cleanupWorkspace,
   materializeWorkspace,
   prepareWorkspace,
@@ -99,6 +104,9 @@ export type WorkspaceManagerCallbacks = {
   emitTerminalExit: (event: TerminalExitEvent) => void;
   /** Trusts an app-managed static preview port; returns its exact revocation. */
   registerStaticPreview?: (taskId: string, port: number, isActive: () => boolean) => () => void;
+  /** Injectable so tests can use a temporary root without Electron's app.getPath. */
+  dependencyCache?: DependencyCacheManager;
+  cacheRoot?: string;
 };
 
 export function assertTaskId(value: unknown): string {
@@ -135,6 +143,7 @@ async function packageJsonOnDisk(root: string): Promise<string | null> {
  */
 export class WorkspaceManager {
   private readonly callbacks: WorkspaceManagerCallbacks;
+  private readonly dependencyCache: DependencyCacheManager;
   private readonly sessions = new Map<string, WorkspaceSession>();
   /** Closes still removing their folder, so a second close waits instead of skipping it. */
   private readonly closing = new Map<string, Promise<void>>();
@@ -143,6 +152,20 @@ export class WorkspaceManager {
 
   constructor(callbacks: WorkspaceManagerCallbacks) {
     this.callbacks = callbacks;
+    this.dependencyCache =
+      callbacks.dependencyCache ??
+      new DependencyCacheManager({
+        cacheRoot: callbacks.cacheRoot ?? path.join(callbacks.baseDir, '.dependency-cache'),
+      });
+  }
+
+  /** Task ids whose workspace folder must survive a dependency cache sweep. */
+  activeTaskIds(): Set<string> {
+    return new Set([...this.sessions.keys(), ...this.closing.keys()]);
+  }
+
+  getDependencyCache(): DependencyCacheManager {
+    return this.dependencyCache;
   }
 
   getEnvironment(): Promise<WorkspaceEnvironment> {
@@ -186,6 +209,15 @@ export class WorkspaceManager {
         // message before anything is started when it is not ready. Checkpoint SQL
         // questions ask for the same server through `requiresPostgres`.
         const host = await resolveHostEnvironment();
+        this.dependencyCache.setRuntimeVersion(
+          host.nodeVersion === null
+            ? defaultRuntimeVersion()
+            : runtimeVersionForNode(host.nodeVersion)
+        );
+        // The workspace was just emptied: re-link its node_modules to the
+        // persistent cache and restore the lockfile npm last wrote there.
+        await this.dependencyCache.restore(taskId, root);
+
         const database =
           requiresPostgres(taskId, input.files) || input.requiresPostgres === true
             ? await resolvePostgresEnvironment(taskId, host.path)
@@ -297,6 +329,9 @@ export class WorkspaceManager {
     this.sessions.delete(taskId);
     const work = this.exclusive(taskId, async () => {
       await this.disposeSession(session);
+      // fs.rm would only unlink the link, but detach makes the intent explicit
+      // and works for Windows junctions too. The cache itself is never removed.
+      await this.dependencyCache.detach(taskId, session.root).catch(() => undefined);
       await cleanupWorkspace(session.root, PRESERVED_WORKSPACE_PATHS).catch(() => undefined);
     }).finally(() => this.closing.delete(taskId));
     this.closing.set(taskId, work);
