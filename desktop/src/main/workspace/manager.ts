@@ -375,44 +375,67 @@ export class WorkspaceManager {
       if (session.install || session.installWork) return;
 
       const host = await resolveHostEnvironment();
-      const work = this.dependencyCache.withLock(taskId, async () => {
-        if (session.closed) return;
-        // Re-read under the lock: another session may have installed while this
-        // request waited, or the trainee may have edited package.json meanwhile.
-        const definitions = await readDependencyDefinitions(session.root);
-        if (await this.dependencyCache.isUpToDate(taskId, definitions)) {
-          // Reopened task with unchanged dependencies: no npm, no download, works offline.
-          this.emitInstallExited(session, 0);
-          return;
-        }
+      const controller = new AbortController();
+      session.installAbort = controller;
+      const work = this.dependencyCache.withLock(
+        taskId,
+        async () => {
+          if (session.closed) return;
+          let started = false;
+          try {
+            // Re-read under the lock: another session may have installed while
+            // this request waited, or the trainee may have edited files meanwhile.
+            const definitions = await readDependencyDefinitions(session.root);
+            if (await this.dependencyCache.isUpToDate(taskId, definitions)) {
+              // Reopened task with unchanged dependencies: no npm, works offline.
+              this.emitInstallExited(session, 0);
+              return;
+            }
 
-        const onOutput = (stream: ProcessStream, data: string): void => {
-          if (!session.closed) {
-            this.callbacks.emitEvent({ type: 'run-output', taskId, kind: 'install', stream, data });
+            await this.dependencyCache.beginInstall(taskId);
+            started = true;
+            const onOutput = (stream: ProcessStream, data: string): void => {
+              if (!session.closed) {
+                this.callbacks.emitEvent({
+                  type: 'run-output',
+                  taskId,
+                  kind: 'install',
+                  stream,
+                  data,
+                });
+              }
+            };
+            const onError = (message: string): void => {
+              onOutput('stderr', `${message}\n`);
+            };
+            const options = {
+              cwd: session.root,
+              env: this.environmentFor(session, host),
+              onOutput,
+              onError,
+            };
+            const process = this.callbacks.installer
+              ? this.callbacks.installer(options)
+              : npmInstall(options);
+            session.install = process;
+            if (controller.signal.aborted) process.stop();
+
+            const { exitCode } = await process.exit;
+            if (session.install === process) session.install = null;
+            if (exitCode === 0) {
+              // npm may have rewritten the lockfile; cache exactly what succeeded.
+              await this.dependencyCache.finishInstall(taskId, session.root);
+            } else {
+              await this.dependencyCache.failInstall(taskId);
+            }
+            this.emitInstallExited(session, exitCode);
+          } catch (error) {
+            if (started) await this.dependencyCache.failInstall(taskId).catch(() => undefined);
+            throw error;
           }
-        };
-        const onError = (message: string): void => {
-          onOutput('stderr', `${message}\n`);
-        };
-        const options = {
-          cwd: session.root,
-          env: this.environmentFor(session, host),
-          onOutput,
-          onError,
-        };
-        const process = this.callbacks.installer
-          ? this.callbacks.installer(options)
-          : npmInstall(options);
-        session.install = process;
-
-        const { exitCode } = await process.exit;
-        if (session.install === process) session.install = null;
-        if (exitCode === 0) {
-          // npm may have rewritten the lockfile; cache exactly what succeeded.
-          await this.dependencyCache.finishInstall(taskId, session.root);
-        }
-        this.emitInstallExited(session, exitCode);
-      });
+        },
+        controller.signal
+      );
       session.installWork = work;
       void work
         .catch((error: unknown) => {
@@ -763,8 +786,13 @@ export class WorkspaceManager {
     if (session.closed) return;
     session.closed = true;
     this.clearServers(session);
+    // A queued cache lock must not start npm after the workspace is gone.
+    session.installAbort?.abort();
+    session.installAbort = null;
     session.install?.stop();
     session.install = null;
+    // Wait for cache metadata to settle before the workspace folder is removed.
+    await session.installWork?.catch(() => undefined);
     session.run?.process.stop();
     session.run = null;
     for (const entry of session.terminals.values()) entry.terminal.kill();

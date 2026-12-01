@@ -342,17 +342,40 @@ export class DependencyCacheManager {
   }
 
   /**
+   * Marks a cache as being written. The last successful hashes stay intact, but
+   * an interrupted install can never be mistaken for a reusable one.
+   */
+  async beginInstall(taskIdValue: unknown): Promise<void> {
+    const taskId = assertTaskIdValue(taskIdValue);
+    const previous = (await this.readMetadata(taskId)) ?? this.metadataForNewCache(taskId);
+    await this.writeMetadata(taskId, {
+      ...previous,
+      platform: this.platform,
+      architecture: this.architecture,
+      runtimeVersion: this.runtimeVersion,
+      lastUsedAt: this.now().toISOString(),
+      status: 'installing',
+    });
+  }
+
+  /** Keeps the previous successful hashes but requires a reinstall next time. */
+  async failInstall(taskIdValue: unknown): Promise<void> {
+    const taskId = assertTaskIdValue(taskIdValue);
+    const previous = (await this.readMetadata(taskId)) ?? this.metadataForNewCache(taskId);
+    await this.writeMetadata(taskId, {
+      ...previous,
+      lastUsedAt: this.now().toISOString(),
+      status: 'dirty',
+    });
+  }
+
+  /**
    * Runs after npm exits successfully: the definition files it may have just
    * updated are copied into the cache, and only then is metadata marked ready.
    */
   async finishInstall(taskIdValue: unknown, workspaceRoot: string): Promise<void> {
     const taskId = assertTaskIdValue(taskIdValue);
-    try {
-      await this.ensureLink(taskId, workspaceRoot);
-    } catch (error) {
-      console.warn(`[workspace] Could not re-link dependency cache for ${taskId}`, error);
-      return;
-    }
+    await this.ensureLink(taskId, workspaceRoot);
     const definitions = await readDependencyDefinitions(workspaceRoot);
     const cacheDir = this.cacheDirFor(taskId);
     if (definitions.packageJson !== null) {
