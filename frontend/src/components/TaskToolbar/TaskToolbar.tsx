@@ -30,6 +30,8 @@ export type TaskToolbarProps = {
   timerActivitySignal?: EventTarget;
   timerEnabled?: boolean;
   timerAutoStart?: boolean;
+  /** Any value that changes on every submit/resubmit; timer pauses on change. */
+  timerPauseToken?: string | number | null;
 };
 
 /** 14:32 */
@@ -55,6 +57,7 @@ export default function TaskToolbar({
   timerActivitySignal,
   timerEnabled = true,
   timerAutoStart = false,
+  timerPauseToken = null,
 }: TaskToolbarProps) {
   return (
     <div className={styles.toolbar}>
@@ -77,6 +80,7 @@ export default function TaskToolbar({
         activitySignal={timerActivitySignal}
         enabled={timerEnabled}
         autoStart={timerAutoStart}
+        pauseToken={timerPauseToken}
       />
 
       {reviewStatus === 'rework' && (

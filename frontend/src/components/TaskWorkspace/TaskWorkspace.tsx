@@ -107,6 +107,7 @@ export default function TaskWorkspace({ task }: TaskWorkspaceProps) {
   const [isFeedbackModalOpen, setIsFeedbackModalOpen] = useState(false);
   // Submitting can be repeated and doesn't lock editing; this only drives the pill and the label.
   const [submittedAt, setSubmittedAt] = useState<Date | null>(null);
+  const [submitEpoch, setSubmitEpoch] = useState(0);
   const hasSubmitted = submittedAt !== null || task.status === 'completed';
   // Submitted and waiting for review (or approved): the timer stops. Rework runs it again.
   const isTimerStopped = reviewStatus === 'approved';
@@ -268,7 +269,7 @@ export default function TaskWorkspace({ task }: TaskWorkspaceProps) {
     const result = await submitTask(task.id);
     setSubmittedAt(new Date(result.submittedAt));
     setReviewStatus(result.reviewStatus);
-    setApprovedSuggestion(null);
+    setSubmitEpoch((n) => n + 1); // ← new: changes on every submit
     toast.show({
       message: reviewStatus === 'rework' ? 'Task resubmitted' : 'Task submitted',
       variant: 'success',
@@ -485,6 +486,7 @@ export default function TaskWorkspace({ task }: TaskWorkspaceProps) {
           timeSpentSeconds={task.timeSpentSeconds}
           timerEnabled={!isTimerStopped}
           timerAutoStart={!hasSubmitted}
+          timerPauseToken={submitEpoch}
         />
         <div
           ref={rowRef}
