@@ -9,17 +9,19 @@ const ACTIVITY_EVENTS = ['mousemove', 'mousedown', 'keydown', 'wheel', 'touchsta
 export type UseTaskTimerOptions = {
   taskId: string;
   initialSeconds: number;
-  /** Extra activity source for cross-window activity from the Electron shell. */
   activitySignal?: EventTarget | null;
-  /** Set false to stop tracking entirely (e.g. task approved and locked). */
   enabled?: boolean;
   /**
    * If true, the timer starts immediately on mount (fresh task).
-   * If false, it stays paused until the trainee presses a key in the workspace
-   * (rework / already-submitted task). Mouse moves, scrolling and reference-browser
-   * activity never start a stopped timer — they only keep a running one alive.
+   * If false, it stays paused until the trainee presses a key.
    */
   autoStart?: boolean;
+  /**
+   * Any value that changes on every submit/resubmit. When it changes, the
+   * timer pauses and requires a new keystroke to restart. `undefined` and
+   * `null` are treated the same (never submitted this session).
+   */
+  pauseToken?: string | number | null;
 };
 
 export type UseTaskTimerResult = {
@@ -33,6 +35,7 @@ export function useTaskTimer({
   activitySignal = null,
   enabled = true,
   autoStart = false,
+  pauseToken = null,
 }: UseTaskTimerOptions): UseTaskTimerResult {
   const [displayedSeconds, setDisplayedSeconds] = useState(initialSeconds);
   const [isRunning, setIsRunning] = useState(false);
@@ -41,10 +44,6 @@ export function useTaskTimer({
   const sessionStartMsRef = useRef<number | null>(null);
   const lastSyncedMsRef = useRef(initialSeconds * 1000);
   const idleTimerRef = useRef<number | null>(null);
-
-  // True once the timer has actually started counting at least once since the
-  // last time it was disabled. Distinguishes "never started" (wait for a
-  // keystroke to start) from "started then idle-paused" (any activity resumes).
   const hasStartedRef = useRef(autoStart);
 
   const totalMs = useCallback(
@@ -67,11 +66,12 @@ export function useTaskTimer({
   }, [taskId, totalMs]);
 
   const pause = useCallback(() => {
-    if (sessionStartMsRef.current === null) return;
-    accumulatedMsRef.current = totalMs();
-    sessionStartMsRef.current = null;
-    setIsRunning(false);
-    void syncDelta();
+    if (sessionStartMsRef.current !== null) {
+      accumulatedMsRef.current = totalMs();
+      sessionStartMsRef.current = null;
+      void syncDelta();
+    }
+    queueMicrotask(() => setIsRunning(false));
   }, [syncDelta, totalMs]);
 
   const resume = useCallback(() => {
@@ -87,12 +87,11 @@ export function useTaskTimer({
     idleTimerRef.current = window.setTimeout(pause, IDLE_PAUSE_MS);
   }, [enabled, pause, resume]);
 
-  // Activity listeners. Only a keystroke STARTS a stopped timer; every other
-  // activity CONTINUES an already-started one. When disabled, all listeners
-  // are removed and hasStartedRef is reset so the next enable waits for a
-  // keystroke again.
+  // Listeners: keydown starts, everything else continues. Reference-browser
+  // activity is treated as "continue" like mousemove, never as "start".
   useEffect(() => {
     if (!enabled) {
+      pause();
       hasStartedRef.current = false;
       return;
     }
@@ -101,34 +100,50 @@ export function useTaskTimer({
       hasStartedRef.current = true;
       noteActivity();
     };
-
     const onAnyActivity = (): void => {
       if (!hasStartedRef.current) return;
       noteActivity();
     };
 
     window.addEventListener('keydown', onKeyDown, { passive: true });
-    ACTIVITY_EVENTS.filter((evt) => evt !== 'keydown').forEach((evt) =>
-      window.addEventListener(evt, onAnyActivity, { passive: true })
-    );
+    for (const evt of ACTIVITY_EVENTS) {
+      if (evt === 'keydown') continue;
+      window.addEventListener(evt, onAnyActivity, { passive: true });
+    }
     window.addEventListener('focus', onAnyActivity);
     activitySignal?.addEventListener('activity', onAnyActivity);
 
-    if (autoStart) {
-      hasStartedRef.current = true;
-      noteActivity();
-    }
+    const desktop = (window as { desktop?: DesktopApi }).desktop;
+    const unsubscribeDesktop = desktop?.resources?.onActivity
+      ? desktop.resources.onActivity(onAnyActivity)
+      : undefined;
 
     return () => {
       window.removeEventListener('keydown', onKeyDown);
-      ACTIVITY_EVENTS.filter((evt) => evt !== 'keydown').forEach((evt) =>
-        window.removeEventListener(evt, onAnyActivity)
-      );
+      for (const evt of ACTIVITY_EVENTS) {
+        if (evt === 'keydown') continue;
+        window.removeEventListener(evt, onAnyActivity);
+      }
       window.removeEventListener('focus', onAnyActivity);
       activitySignal?.removeEventListener('activity', onAnyActivity);
+      unsubscribeDesktop?.();
       if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
     };
-  }, [enabled, noteActivity, activitySignal, autoStart]);
+  }, [enabled, pause, noteActivity, activitySignal]);
+
+  // Start / pause on mount, on autoStart flips, and on every pauseToken change.
+  // `pauseToken` is in the deps intentionally but not read in the body — the
+  // change itself is the signal ("a submission just happened, pause now").
+  useEffect(() => {
+    if (!enabled) return;
+    if (autoStart) {
+      hasStartedRef.current = true;
+      noteActivity();
+    } else if (hasStartedRef.current) {
+      pause();
+      hasStartedRef.current = false;
+    }
+  }, [enabled, autoStart, pauseToken, noteActivity, pause]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -160,16 +175,6 @@ export function useTaskTimer({
       flush();
     };
   }, [enabled, syncDelta, totalMs]);
-
-  useEffect(() => {
-    if (!enabled) return;
-    const desktop = (window as { desktop?: DesktopApi }).desktop;
-    if (!desktop?.resources?.onActivity) return;
-
-    const handler = () => noteActivity();
-    const unsubscribe = desktop.resources.onActivity(handler);
-    return () => unsubscribe();
-  }, [enabled, noteActivity]);
 
   return { displayedSeconds, isRunning };
 }

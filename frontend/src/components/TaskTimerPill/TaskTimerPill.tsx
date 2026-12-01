@@ -14,27 +14,11 @@ function formatDuration(totalSeconds: number): string {
 type Props = {
   taskId: string;
   initialSeconds: number;
-  /** Wire this to an EventTarget fed by Electron IPC from the reference window. */
   activitySignal?: EventTarget | null;
   enabled?: boolean;
-  /**
-   * Whether the timer should start counting on mount. Fresh tasks pass true;
-   * already-submitted tasks pass false so they wait for the first keystroke.
-   */
   autoStart?: boolean;
-};
-
-type TaskTimerOptions = {
-  taskId: string;
-  initialSeconds: number;
-  activitySignal?: EventTarget | null;
-  enabled: boolean;
-  autoStart: boolean;
-};
-
-type TaskTimerState = {
-  displayedSeconds: number;
-  isRunning: boolean;
+  /** Any value that changes on every submit/resubmit; timer pauses on change. */
+  pauseToken?: string | number | null;
 };
 
 export default function TaskTimerPill({
@@ -43,16 +27,15 @@ export default function TaskTimerPill({
   activitySignal,
   enabled = true,
   autoStart = false,
+  pauseToken = null,
 }: Props) {
-  const typedUseTaskTimer = useTaskTimer as unknown as (
-    options: TaskTimerOptions
-  ) => TaskTimerState;
-  const { displayedSeconds, isRunning } = typedUseTaskTimer({
+  const { displayedSeconds, isRunning } = useTaskTimer({
     taskId,
     initialSeconds,
     activitySignal,
     enabled,
     autoStart,
+    pauseToken,
   });
 
   return (
