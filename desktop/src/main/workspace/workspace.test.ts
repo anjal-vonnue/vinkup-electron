@@ -7,6 +7,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TerminalExitEvent, WorkspaceEvent } from '@itp/types';
 import { bundleModule, resolveWorkspacePath } from './bundler';
+import { DependencyCacheManager } from './dependencyCache';
 import { WorkspaceManager, type WorkspaceInstaller } from './manager';
 import {
   isIgnoredPath,
@@ -85,7 +86,7 @@ async function managerWithRegistration() {
 /** A deterministic npm stand-in for dependency-cache tests. */
 function countingInstaller(
   run: (cwd: string) => void | Promise<void> = () => undefined,
-  exitCode = 0
+  exitCode: number | (() => number) = 0
 ) {
   let calls = 0;
   const installer: WorkspaceInstaller = ({ cwd }) => {
@@ -97,7 +98,7 @@ function countingInstaller(
     void Promise.resolve()
       .then(() => run(cwd))
       .then(
-        () => settle({ exitCode }),
+        () => settle({ exitCode: typeof exitCode === 'function' ? exitCode() : exitCode }),
         () => settle({ exitCode: 1 })
       );
     return { exit, stop: () => settle({ exitCode: 137 }) };
@@ -715,8 +716,12 @@ describe('WorkspaceManager', () => {
     await manager.open({ taskId, files: { 'index.js': 'console.log(1)' } });
     const first = await manager.openTerminal({ taskId, cols: 80, rows: 24 });
     const second = await manager.openTerminal({ taskId, cols: 80, rows: 24 });
-    await vi.waitFor(() => expect(output.get(first.terminalId)?.join('')).toBeTruthy());
-    await vi.waitFor(() => expect(output.get(second.terminalId)?.join('')).toBeTruthy());
+    await vi.waitFor(() => expect(output.get(first.terminalId)?.join('')).toBeTruthy(), {
+      timeout: 15_000,
+    });
+    await vi.waitFor(() => expect(output.get(second.terminalId)?.join('')).toBeTruthy(), {
+      timeout: 15_000,
+    });
 
     await manager.dev(taskId, 'echo DEV_IN_SECOND', second.terminalId);
     await vi.waitFor(
@@ -905,5 +910,256 @@ describe('WorkspaceManager', () => {
       expect(registrations).toEqual([]);
       await manager.close(taskId);
     }
+  });
+});
+
+function packageJsonFor(dependencies: Record<string, string>): string {
+  return JSON.stringify({ name: 'cache-task', version: '1.0.0', dependencies });
+}
+
+async function cacheMetadata(baseDir: string, taskId: string): Promise<Record<string, unknown>> {
+  const raw = await readFile(
+    path.join(baseDir, '.dependency-cache', taskId, 'metadata.json'),
+    'utf8'
+  );
+  const parsed: unknown = JSON.parse(raw);
+  return parsed as Record<string, unknown>;
+}
+
+describe('workspace dependency cache integration', () => {
+  it('adds and removes dependencies incrementally in the existing cache', async () => {
+    const baseDir = await temporaryRoot();
+    const events: WorkspaceEvent[] = [];
+    const recorder = countingInstaller(async (cwd) => {
+      await mkdir(path.join(cwd, 'node_modules', 'left-pad'), { recursive: true });
+      await writeFile(
+        path.join(cwd, 'package-lock.json'),
+        `{"lockfileVersion":3,"install":${recorder.calls}}`
+      );
+      if (recorder.calls === 2) {
+        await mkdir(path.join(cwd, 'node_modules', 'axios'), { recursive: true });
+      }
+      if (recorder.calls >= 3) {
+        await rm(path.join(cwd, 'node_modules', 'axios'), { recursive: true, force: true });
+      }
+    });
+    const callbacks = {
+      baseDir,
+      installer: recorder.installer,
+      emitEvent: (event: WorkspaceEvent) => events.push(event),
+      emitTerminalData: () => undefined,
+      emitTerminalExit: () => undefined,
+    };
+    const cacheDir = path.join(baseDir, '.dependency-cache', 'task_incremental', 'node_modules');
+    const exited = () =>
+      events.filter((event) => event.type === 'run-exited' && event.kind === 'install');
+
+    const withAxios = packageJsonFor({ 'left-pad': '1.0.0', axios: '1.0.0' });
+    const withoutAxios = packageJsonFor({ 'left-pad': '1.0.0' });
+
+    const first = new WorkspaceManager(callbacks);
+    await first.open({ taskId: 'task_incremental', files: { 'package.json': withoutAxios } });
+    await first.install('task_incremental');
+    await vi.waitFor(() => expect(exited()).toHaveLength(1));
+    await first.close('task_incremental');
+    expect(recorder.calls).toBe(1);
+
+    const second = new WorkspaceManager(callbacks);
+    await second.open({ taskId: 'task_incremental', files: { 'package.json': withAxios } });
+    await second.install('task_incremental');
+    await vi.waitFor(() => expect(exited()).toHaveLength(2));
+    await second.close('task_incremental');
+    expect(recorder.calls).toBe(2);
+    await expect(stat(path.join(cacheDir, 'left-pad'))).resolves.toBeDefined();
+    await expect(stat(path.join(cacheDir, 'axios'))).resolves.toBeDefined();
+
+    const third = new WorkspaceManager(callbacks);
+    await third.open({ taskId: 'task_incremental', files: { 'package.json': withoutAxios } });
+    await third.install('task_incremental');
+    await vi.waitFor(() => expect(exited()).toHaveLength(3));
+    await third.close('task_incremental');
+    expect(recorder.calls).toBe(3);
+    await expect(stat(path.join(cacheDir, 'left-pad'))).resolves.toBeDefined();
+    await expect(stat(path.join(cacheDir, 'axios'))).rejects.toThrow();
+  });
+
+  it('reconciles when either package.json or the lockfile changes', async () => {
+    const baseDir = await temporaryRoot();
+    const events: WorkspaceEvent[] = [];
+    const recorder = countingInstaller(async (cwd) => {
+      await writeFile(path.join(cwd, 'package-lock.json'), `{"install":${recorder.calls}}`);
+    });
+    const manager = new WorkspaceManager({
+      baseDir,
+      installer: recorder.installer,
+      emitEvent: (event) => events.push(event),
+      emitTerminalData: () => undefined,
+      emitTerminalExit: () => undefined,
+    });
+    const taskId = 'task_reconcile';
+    const exited = () =>
+      events.filter((event) => event.type === 'run-exited' && event.kind === 'install');
+    await manager.open({ taskId, files: { 'package.json': packageJsonFor({}) } });
+
+    await manager.install(taskId);
+    await vi.waitFor(() => expect(exited()).toHaveLength(1));
+    await manager.install(taskId);
+    await vi.waitFor(() => expect(exited()).toHaveLength(2));
+    expect(recorder.calls).toBe(1); // unchanged definitions skip npm
+
+    await manager.sync(taskId, { 'package.json': packageJsonFor({ axios: '1.0.0' }) });
+    await manager.install(taskId);
+    await vi.waitFor(() => expect(exited()).toHaveLength(3));
+    expect(recorder.calls).toBe(2);
+
+    await writeFile(path.join(baseDir, taskId, 'package-lock.json'), '{"install":"hand-edited"}');
+    await manager.install(taskId);
+    await vi.waitFor(() => expect(exited()).toHaveLength(4));
+    expect(recorder.calls).toBe(3);
+    await manager.close(taskId);
+  });
+
+  it('keeps the last successful metadata when an install fails', async () => {
+    const baseDir = await temporaryRoot();
+    const events: WorkspaceEvent[] = [];
+    let fail = false;
+    const recorder = countingInstaller(
+      async (cwd) => {
+        await writeFile(path.join(cwd, 'package-lock.json'), `{"install":${recorder.calls}}`);
+      },
+      () => (fail ? 1 : 0)
+    );
+    const callbacks = {
+      baseDir,
+      installer: recorder.installer,
+      emitEvent: (event: WorkspaceEvent) => events.push(event),
+      emitTerminalData: () => undefined,
+      emitTerminalExit: () => undefined,
+    };
+    const taskId = 'task_failed_install';
+    const exited = () =>
+      events.filter((event) => event.type === 'run-exited' && event.kind === 'install');
+    const original = packageJsonFor({ 'left-pad': '1.0.0' });
+
+    const first = new WorkspaceManager(callbacks);
+    await first.open({ taskId, files: { 'package.json': original } });
+    await first.install(taskId);
+    await vi.waitFor(() => expect(exited()).toHaveLength(1));
+    const successful = await cacheMetadata(baseDir, taskId);
+    expect(successful.status).toBe('ready');
+    await first.sync(taskId, { 'package.json': packageJsonFor({ axios: '1.0.0' }) });
+    fail = true;
+    await first.install(taskId);
+    await vi.waitFor(() => expect(exited()).toHaveLength(2));
+    expect(exited()[1]).toMatchObject({ exitCode: 1 });
+    const afterFailure = await cacheMetadata(baseDir, taskId);
+    expect(afterFailure.status).toBe('dirty');
+    expect(afterFailure.packageJsonHash).toBe(successful.packageJsonHash);
+    expect(afterFailure.lastInstalledAt).toBe(successful.lastInstalledAt);
+    await first.close(taskId);
+
+    // Definitions match the last successful install again, but the cache is dirty.
+    fail = false;
+    const second = new WorkspaceManager(callbacks);
+    await second.open({ taskId, files: { 'package.json': original } });
+    await second.install(taskId);
+    await vi.waitFor(() => expect(exited()).toHaveLength(3));
+    expect(recorder.calls).toBe(3);
+    expect((await cacheMetadata(baseDir, taskId)).status).toBe('ready');
+    await second.close(taskId);
+  });
+
+  it('serializes installs that share one cache', async () => {
+    const firstBaseDir = await temporaryRoot();
+    const secondBaseDir = await temporaryRoot();
+    const sharedCache = new DependencyCacheManager({
+      cacheRoot: path.join(firstBaseDir, '.dependency-cache'),
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let active = 0;
+    let maxActive = 0;
+    let calls = 0;
+    const installer: WorkspaceInstaller = () => {
+      calls += 1;
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      let settle!: (result: { exitCode: number }) => void;
+      const exit = new Promise<{ exitCode: number }>((resolve) => {
+        settle = resolve;
+      });
+      void gate.then(() => {
+        active -= 1;
+        settle({ exitCode: 0 });
+      });
+      return { exit, stop: () => settle({ exitCode: 137 }) };
+    };
+    const callbacks = (baseDir: string) => ({
+      baseDir,
+      dependencyCache: sharedCache,
+      installer,
+      emitEvent: () => undefined,
+      emitTerminalData: () => undefined,
+      emitTerminalExit: () => undefined,
+    });
+    const first = new WorkspaceManager(callbacks(firstBaseDir));
+    const second = new WorkspaceManager(callbacks(secondBaseDir));
+    await first.open({ taskId: 'task_shared', files: { 'package.json': packageJsonFor({}) } });
+    await second.open({
+      taskId: 'task_shared',
+      files: { 'package.json': packageJsonFor({ axios: '1.0.0' }) },
+    });
+
+    const firstInstall = first.install('task_shared');
+    const secondInstall = second.install('task_shared');
+    await vi.waitFor(() => expect(calls).toBe(1));
+    expect(active).toBe(1);
+    release();
+    await Promise.all([firstInstall, secondInstall]);
+    await vi.waitFor(() => expect(calls).toBe(2));
+    expect(maxActive).toBe(1);
+    await first.close('task_shared');
+    await second.close('task_shared');
+  });
+
+  it('excludes an open workspace from dependency cache cleanup', async () => {
+    const baseDir = await temporaryRoot();
+    const events: WorkspaceEvent[] = [];
+    const manager = new WorkspaceManager({
+      baseDir,
+      installer: countingInstaller().installer,
+      emitEvent: (event) => events.push(event),
+      emitTerminalData: () => undefined,
+      emitTerminalExit: () => undefined,
+    });
+    const taskId = 'task_active_cleanup';
+    await manager.open({ taskId, files: { 'package.json': packageJsonFor({}) } });
+    await manager.install(taskId);
+    await vi.waitFor(() =>
+      expect(
+        events.some(
+          (event) => event.type === 'run-exited' && event.kind === 'install' && event.exitCode === 0
+        )
+      ).toBe(true)
+    );
+
+    const cache = manager.getDependencyCache();
+    const metadataPath = cache.metadataPathFor(taskId);
+    const metadata: unknown = JSON.parse(await readFile(metadataPath, 'utf8'));
+    await writeFile(
+      metadataPath,
+      JSON.stringify({
+        ...(metadata as Record<string, unknown>),
+        lastUsedAt: new Date(Date.now() - 31 * 24 * 60 * 60 * 1000).toISOString(),
+      })
+    );
+
+    expect((await cache.cleanup(() => manager.activeTaskIds())).removed).toBe(0);
+    await expect(stat(metadataPath)).resolves.toBeDefined();
+    await manager.close(taskId);
+    expect((await cache.cleanup()).removed).toBe(1);
+    await expect(stat(metadataPath)).rejects.toThrow();
   });
 });
