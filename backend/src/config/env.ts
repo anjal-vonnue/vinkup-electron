@@ -80,6 +80,10 @@ const envSchema = z
       (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
       z.string().min(1).optional()
     ),
+    /** Daily sweep of successfully delivered Slack notifications. */
+    SLACK_NOTIFICATION_CLEANUP_INTERVAL_MS: z.coerce.number().int().positive().default(86_400_000),
+    /** How long delivered Slack notifications stay in the outbox for inspection. */
+    SLACK_NOTIFICATION_RETENTION_MS: z.coerce.number().int().nonnegative().default(604_800_000),
   })
   .superRefine((value, ctx) => {
     if (value.SLACK_ENABLED && !value.SLACK_BOT_TOKEN) {

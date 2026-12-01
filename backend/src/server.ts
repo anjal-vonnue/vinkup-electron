@@ -2,6 +2,7 @@ import app from './app';
 import { env } from './config/env';
 import { desktopTransactionCleanupScheduler } from './module/auth-module/desktop-auth.cleanup';
 import { startCheckpointDeadlineProcessor } from './module/checkpoint-module/checkpoint.deadline';
+import { slackOutboxCleanupScheduler } from './module/slack-module/slack-notification.cleanup';
 import { slackNotificationWorker } from './module/slack-module/slack-notification.worker';
 
 const server = app.listen(env.PORT, () => {
@@ -11,6 +12,7 @@ const server = app.listen(env.PORT, () => {
   startCheckpointDeadlineProcessor();
   slackNotificationWorker.start();
   desktopTransactionCleanupScheduler.start();
+  slackOutboxCleanupScheduler.start();
 });
 
 let shuttingDown = false;
@@ -20,6 +22,7 @@ async function shutdown(signal: string): Promise<void> {
   console.log(`[server] received ${signal}, shutting down`);
   await slackNotificationWorker.stop();
   await desktopTransactionCleanupScheduler.stop();
+  await slackOutboxCleanupScheduler.stop();
   server.close(() => {
     process.exit(0);
   });
