@@ -10,7 +10,8 @@ This document describes the implementation in:
 - `packages/types/src/desktop.ts` — the authoritative shared API types.
 - `desktop/src/preload/index.ts` — the `window.desktop` bridge and IPC channel names.
 - `desktop/src/main/workspace/` — `WorkspaceManager`, IPC validation, file mirroring, preview server,
-  esbuild bundling, PTYs, process groups, host environment and PostgreSQL setup.
+  esbuild bundling, PTYs, process groups, host environment, PostgreSQL setup and the persistent
+  dependency cache (`dependencyCache.ts`, `dependencyCacheCleanup.ts`).
 - `frontend/src/runtimes/local/` — the React hooks that consume the API.
 - `frontend/src/pages/TaskPage/hooks/useAutosave.ts` and `frontend/src/lib/saveRules.ts` — REST
   autosave and its validation.
@@ -29,6 +30,8 @@ flowchart LR
   Editor -->|debounced REST autosave| API[(Backend task_progress.files)]
   Mirror --> Preview[Loopback static server]
   Mirror --> Shell[PTY / npm install / dev process]
+  Cache[(userData/dependency-cache/taskId)] -->|node_modules link| Mirror
+  Shell -->|installed packages| Cache
   Shell -->|localhost URL in output| Port[server-ready event]
   Port --> PreviewPane[Preview pane]
 ```
@@ -190,16 +193,18 @@ folder.
 2. `materializeWorkspace` atomically writes each editable text file (temporary file plus rename) and
    records the last agreed contents. `supportFiles` are hidden helpers under `.vinkup/` that bypass the
    editor ignore list; they are used by Prisma tasks.
-3. The manager resolves the host environment, prepares PostgreSQL when required, starts the file
-   watcher and the loopback preview server, and registers static-preview trust where applicable.
+3. The manager resolves the host environment, prepares PostgreSQL when required, restores or links
+   the persistent dependency cache for the task, starts the file watcher and the loopback preview
+   server, and registers static-preview trust where applicable.
 4. Re-opening an existing session writes the incoming files and returns the existing `previewUrl`.
    `open` resolves to `{ previewUrl, nodeVersion, error }`; `error` is a host setup problem such as a
    missing or too-old Node.js, not a rejected promise.
 5. **Reload** reads every editable text file back from disk and returns a `Record<string, string>`.
    Ignored paths, binaries and files over the size limit are skipped.
-6. **Close** disposes terminals, processes, watcher and server, removes the folder, and preserves
-   `.vinkup/db`. During quit, `closeAll` also waits for closes already in progress. Cleanup is bounded
-   by a 5-second shutdown timeout so a stuck process cannot block exit.
+6. **Close** disposes terminals, processes, watcher and server, detaches the dependency cache link,
+   removes the folder, and preserves `.vinkup/db`. During quit, `closeAll` also waits for closes
+   already in progress. Cleanup is bounded by a 5-second shutdown timeout so a stuck process cannot
+   block exit. The cached `node_modules` and its metadata stay on disk for later sessions.
 
 ### Validation and path safety
 
@@ -261,10 +266,12 @@ minimal rc file keeps the first prompt short. At most four terminals can be open
 UUID id and a stable display name `T1`, `T2`, … independent of the id. Output and exit events carry both
 the task id and terminal id, so a late event from a closed workspace can be ignored.
 
-`run:install` spawns `npm install --no-audit --no-fund` in the workspace. A successful install is
-remembered by the exact `package.json` contents, so revisiting a task reports exit code 0 without
-reinstalling. Output arrives as `run-output` events with `kind: 'install'`; completion arrives as
-`run-exited`.
+`run:install` first checks the task's persistent dependency cache. When the cached install is
+reusable it reports exit code 0 without spawning npm or using the network. Otherwise it runs
+`npm install --no-audit --no-fund` against the cached `node_modules`, so a dependency change is an
+incremental install. Output arrives as `run-output` events with `kind: 'install'`; completion arrives
+as `run-exited`. Duplicate install requests for the same task share the running work instead of
+starting a second npm process. See [persistent dependency cache](#persistent-dependency-cache).
 
 `run:dev` validates the command, splits it with a small shell-like parser (quotes and backslash
 escapes; no shell), and either:
@@ -282,6 +289,56 @@ candidate port is announced as `server-ready` only after a loopback TCP connecti
 10 s); it is monitored every 2 s and emits `server-closed` after two failed checks. The port is also
 registered with the Resources browser allowlist while active, and forgotten so a later server can
 reuse the port.
+
+## Persistent dependency cache
+
+Each task has a cache at `app.getPath('userData')/dependency-cache/<taskId>/`, outside the temporary
+workspace folder. It holds `node_modules`, `metadata.json` and copies of `package.json` /
+`package-lock.json` from the last successful install. The workspace gets a directory symlink to the
+cached `node_modules` on Linux/macOS or a junction on Windows; no elevated permissions are needed.
+Opening a task links (or repairs) that entry and restores the cached lockfile when the incoming files
+do not include one. If npm or another tool has replaced the link with a real `node_modules` folder,
+its contents are moved into the cache and the link is recreated; a regular file at that path is left
+untouched. Cache problems are logged and never damage the workspace's own files.
+
+Metadata records the task id, canonical hashes of both dependency definitions, platform,
+architecture, runtime version, `lastUsedAt`, `lastInstalledAt` and a status of `empty`,
+`installing`, `ready` or `dirty`. The runtime version includes the resolved Node.js version, Node's
+module ABI and, when present, the Electron version, so native modules are not reused under an
+incompatible runtime. Hashes ignore JSON key order and whitespace but preserve array order; an
+unparseable definition is hashed as raw text so npm still reports the syntax error. Only `ready`
+with matching hashes, platform, architecture, runtime and an existing `node_modules` directory is
+reusable. `installing`, `dirty`, failed or interrupted installs always require another install.
+
+Each cache has its own lock. `run:install` rechecks the definitions under that lock, marks the cache
+`installing`, and writes npm output through the usual install events. A zero exit caches the exact
+files npm produced and marks `ready`; any other exit or error marks `dirty`. Closing a workspace
+aborts queued installs before npm starts and stops running ones, then waits for the cache metadata to
+settle; a running install cannot be left marked `ready`. The same lock prevents concurrent sessions
+or overlapping requests from running npm twice for one task.
+
+A scheduler starts with the app and sweeps immediately, then every 24 hours. It removes inactive
+caches whose metadata is missing/invalid or older than the 30-day retention window, then evicts the
+least recently used entries until the cache root is at most 5 GB. Active workspaces and locked
+caches are skipped; `lastUsedAt` is refreshed whenever a cache is restored or installed. A failed
+sweep is logged and retried on the next tick. Configure the policy with these environment
+variables (non-positive or non-numeric values fall back to the defaults):
+
+| Variable / default                                       | Purpose                                        |
+| -------------------------------------------------------- | ---------------------------------------------- |
+| `VINKUP_DEPENDENCY_CACHE_RETENTION_MS` — 30 days         | Inactivity before an inactive cache is removed |
+| `VINKUP_DEPENDENCY_CACHE_MAX_BYTES` — 5 GiB              | Size budget enforced with LRU eviction         |
+| `VINKUP_DEPENDENCY_CACHE_CLEANUP_INTERVAL_MS` — 24 hours | Delay between cleanup sweeps                   |
+
+A reusable cache makes reinstall offline-friendly, but a changed definition, changed Node/Electron
+ABI, invalid metadata or an evicted cache still needs npm to reach a registry. Native modules built
+for another ABI are deliberately treated as invalid.
+
+If a task still runs npm on every open, check whether `package.json` or `package-lock.json` really
+changed, whether the Node/Electron version differs, or whether cleanup removed the cache. A regular
+file named `node_modules` in the workspace also prevents linking; rename it and reopen the task.
+Broken links are repaired on the next open, and the maximum size is a soft limit applied at the next
+cleanup sweep rather than continuously.
 
 ## Host environment and PostgreSQL
 
