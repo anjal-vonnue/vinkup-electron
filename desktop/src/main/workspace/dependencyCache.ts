@@ -12,7 +12,7 @@ import {
   unlink,
 } from 'node:fs/promises';
 import path from 'node:path';
-import { writeFileAtomic } from './files';
+import { workspaceDirectorySize, writeFileAtomic } from './files';
 import { TASK_ID_PATTERN } from './paths';
 
 export const DEPENDENCY_CACHE_DIR = 'dependency-cache';
@@ -53,6 +53,8 @@ export type DependencyCacheOptions = {
   architecture?: string;
   runtimeVersion?: string;
   now?: () => Date;
+  retentionMs?: number;
+  maxCacheBytes?: number;
 };
 
 export type CleanupReport = {
@@ -173,6 +175,8 @@ export class DependencyCacheManager {
   private readonly architecture: string;
   private runtimeVersion: string;
   private readonly now: () => Date;
+  private readonly retentionMs: number;
+  private readonly maxCacheBytes: number;
   /** One chain per cache: installs for the same task never overlap. */
   private readonly locks = new Map<string, Promise<unknown>>();
   private readonly active = new Set<string>();
@@ -183,6 +187,8 @@ export class DependencyCacheManager {
     this.architecture = options.architecture ?? process.arch;
     this.runtimeVersion = options.runtimeVersion ?? defaultRuntimeVersion();
     this.now = options.now ?? (() => new Date());
+    this.retentionMs = options.retentionMs ?? DEFAULT_RETENTION_MS;
+    this.maxCacheBytes = options.maxCacheBytes ?? DEFAULT_MAX_CACHE_BYTES;
   }
 
   /** Pins compatibility to the Node that the trainee's npm actually uses. */
@@ -425,6 +431,70 @@ export class DependencyCacheManager {
 
   isLocked(taskId: string): boolean {
     return this.active.has(taskId) || this.locks.has(taskId);
+  }
+
+  /**
+   * Removes inactive caches older than the retention window, then evicts the
+   * least-recently-used ones until the total fits the size limit. Active
+   * workspaces and locked caches are never touched.
+   */
+  async cleanup(isActive: () => Set<string> = () => new Set()): Promise<CleanupReport> {
+    const entries = await readdir(this.cacheRoot, { withFileTypes: true }).catch(() => []);
+    const candidates: Array<{
+      taskId: string;
+      dir: string;
+      size: number;
+      lastUsedAt: number | null;
+    }> = [];
+
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !TASK_ID_PATTERN.test(entry.name)) continue;
+      const metadata = await this.readMetadata(entry.name);
+      const timestamp = metadata === null ? null : Date.parse(metadata.lastUsedAt);
+      candidates.push({
+        taskId: entry.name,
+        dir: path.join(this.cacheRoot, entry.name),
+        size: await workspaceDirectorySize(path.join(this.cacheRoot, entry.name)),
+        lastUsedAt: timestamp !== null && Number.isFinite(timestamp) ? timestamp : null,
+      });
+    }
+
+    const now = this.now().getTime();
+    const removed = new Set<string>();
+    let reclaimedBytes = 0;
+    let total = candidates.reduce((sum, entry) => sum + entry.size, 0);
+
+    const remove = async (candidate: (typeof candidates)[number]): Promise<void> => {
+      if (removed.has(candidate.taskId)) return;
+      if (isActive().has(candidate.taskId) || this.isLocked(candidate.taskId)) return;
+      try {
+        await rm(candidate.dir, { recursive: true, force: true });
+      } catch (error) {
+        console.warn(`[workspace] Could not remove dependency cache ${candidate.taskId}`, error);
+        return;
+      }
+      removed.add(candidate.taskId);
+      total -= candidate.size;
+      reclaimedBytes += candidate.size;
+    };
+
+    for (const candidate of candidates) {
+      if (candidate.lastUsedAt === null || now - candidate.lastUsedAt >= this.retentionMs) {
+        await remove(candidate);
+      }
+    }
+
+    if (total > this.maxCacheBytes) {
+      const remaining = candidates
+        .filter((candidate) => !removed.has(candidate.taskId))
+        .sort((left, right) => (left.lastUsedAt ?? 0) - (right.lastUsedAt ?? 0));
+      for (const candidate of remaining) {
+        if (total <= this.maxCacheBytes) break;
+        await remove(candidate);
+      }
+    }
+
+    return { removed: removed.size, reclaimedBytes };
   }
 
   async clearCacheDir(taskId: string): Promise<void> {
