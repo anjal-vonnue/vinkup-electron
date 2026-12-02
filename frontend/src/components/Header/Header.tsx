@@ -184,7 +184,7 @@ export default function Header({ leading, status, locked = false }: HeaderProps)
   const activity = useActivity();
   const { user, logout } = useAuth();
   const location = useLocation();
-  const { exitWorkspace } = useWorkspaceSession();
+  const { exitWorkspace, saveWorkspace } = useWorkspaceSession();
   const { hasUnread: hasUnreadCheckpoints } = useCheckpointNotifications();
   // The Home link is shared by every page. Only when it is shown *inside* the
   // workspace is it an intentional exit rather than a return to saved work.
@@ -280,6 +280,15 @@ export default function Header({ leading, status, locked = false }: HeaderProps)
     setIsLoggingOut(true);
     setLogoutError(null);
     try {
+      // Save the editor's last edits first: logout deletes the local copy of the task.
+      // A failed save must not keep the trainee signed in on a shared computer.
+      const saved = await saveWorkspace().catch((error: unknown) => {
+        console.error('[logout] Saving the code before logout failed', error);
+        return false;
+      });
+      if (!saved) console.error('[logout] The latest code edits could not be saved before logout.');
+      // Forget the open workspace, so the next person to sign in starts clean.
+      exitWorkspace();
       // Save pending progress / active time before the session ends.
       await activity?.flushNow();
       await logout();

@@ -30,6 +30,16 @@ export const EMPTY_BROWSER_STATE: ResourcesBrowserState = {
   zoom: 100,
 };
 
+/**
+ * Logout: removes everything the Resources browser kept for the signed-in person, so the
+ * next one starts clean. Its partition is persistent, so this would otherwise survive restarts.
+ */
+export async function clearResourcesBrowsingData(): Promise<void> {
+  const resourcesSession = session.fromPartition(PARTITION);
+  await resourcesSession.clearStorageData(); // cookies, local storage, IndexedDB, service workers…
+  await resourcesSession.clearCache();
+}
+
 export interface ResourcesBrowserEvents {
   onState: (state: ResourcesBrowserState) => void;
   onFocusChange: (focused: boolean) => void;
