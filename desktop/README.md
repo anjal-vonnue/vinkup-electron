@@ -42,8 +42,11 @@ keybinding settings while a trainee is authenticated: Super+Arrow (all four
 directions), Super+H, Super+D, Super+P, Super+KP_1–9, Alt+Space,
 Alt+F5/F6/F10, F1 and Super+F1. Extension-defined bindings are included. This
 affects other applications in that same desktop session until the trainee logs
-out or VinkUp exits. The original bindings are saved and restored on logout/exit;
-if VinkUp is interrupted, it attempts recovery at its next startup.
+out or VinkUp exits. The original bindings are saved and restored on logout/exit.
+On GNOME, a background watchdog restores them if VinkUp is abruptly terminated,
+and a login helper retries restoration after a system restart or power loss.
+Recovery requires the saved state file to remain available in Vinkup's user data;
+helper failures are recorded in `gnome-shortcut-recovery.log` there.
 Display covers and focus alerts are paused while Google sign-in is active in the
 system browser, then restored when sign-in completes or fails.
 The certificate page saves PDFs directly to the Downloads folder, falling back
