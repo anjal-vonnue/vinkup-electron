@@ -1,5 +1,6 @@
 import type { DayStatus } from './dashboard';
 import type { FlagEventType } from './activity';
+import type { ManagerCheckpointAttemptDetail, ManagerCheckpointAttemptSummary } from './checkpoint';
 import type { ProfileData } from './profile';
 import type { TypingStats } from './typingTest';
 import type { ReviewStatus, TaskFile, TaskStatus } from './tasks';
@@ -132,6 +133,20 @@ export type AdminFeedbackEntry = {
 
 /** GET /api/admin/trainees/:traineeId/feedback — newest review first. */
 export type AdminFeedbackListResponse = AdminFeedbackEntry[];
+
+/**
+ * GET /api/admin/trainees/:traineeId/checkpoints — one row per submitted checkpoint
+ * attempt, newest first. Read-only: mentors cannot grade or publish.
+ */
+export type AdminTraineeCheckpointAttempt = ManagerCheckpointAttemptSummary & {
+  checkpointId: string;
+  checkpointTitle: string;
+  checkpointTotalMarks: number;
+  checkpointPassingMarks: number;
+};
+
+/** GET /api/admin/trainees/:traineeId/checkpoints/:attemptId — full result detail. */
+export type AdminTraineeCheckpointAttemptDetail = ManagerCheckpointAttemptDetail;
 
 /** POST /api/admin/trainees. The response is the new trainee's AdminTraineeSummary (201). */
 export type CreateTraineeRequest = {

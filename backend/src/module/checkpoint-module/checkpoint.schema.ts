@@ -85,6 +85,10 @@ export const updateCheckpointSchema = checkpointFields
 
 export const checkpointIdParamsSchema = z.object({ checkpointId: z.string().uuid() });
 export const attemptIdParamsSchema = z.object({ attemptId: z.string().uuid() });
+export const traineeAttemptParamsSchema = z.object({
+  traineeId: z.string().uuid(),
+  attemptId: z.string().uuid(),
+});
 export const questionParamsSchema = z.object({
   attemptId: z.string().uuid(),
   questionId: z.string().uuid(),
