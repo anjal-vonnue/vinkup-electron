@@ -154,6 +154,9 @@ traineeCheckpointRoutes.post(
  */
 export const adminCheckpointRoutes = Router();
 
+// The header view: every submitted result across the mentor's assigned trainees.
+adminCheckpointRoutes.get('/checkpoint-results', checkpointMentorController.listMentorAttempts);
+
 adminCheckpointRoutes.get(
   '/trainees/:traineeId/checkpoints',
   validate({ params: traineeIdParamsSchema }),

@@ -796,6 +796,18 @@ export class CheckpointRepository {
     }) as Promise<TraineeAttemptSummaryRow[]>;
 
   /**
+   * Every submitted attempt by a trainee currently assigned to this mentor.
+   * The scope comes from the stored assignment, never from a request parameter,
+   * so a mentor cannot widen it to another mentor's trainees.
+   */
+  listAttemptsForMentor = (mentorId: string) =>
+    prisma.checkpoint_attempt.findMany({
+      where: { status: 'SUBMITTED', trainee: { mentor_id: mentorId } },
+      orderBy: [{ submitted_at: 'desc' }, { started_at: 'desc' }],
+      include: attemptWithCheckpointInclude,
+    }) as Promise<TraineeAttemptSummaryRow[]>;
+
+  /**
    * The attempt is looked up by id *and* trainee *and* submitted state, so an
    * assigned mentor cannot read another trainee's result or a live attempt by
    * putting a different id in the URL.

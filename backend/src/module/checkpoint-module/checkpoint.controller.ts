@@ -228,6 +228,19 @@ export class CheckpointManagerController {
 }
 
 export class CheckpointMentorController {
+  /** Every submitted result for the signed-in mentor's currently assigned trainees. */
+  listMentorAttempts = async (
+    req: Request,
+    res: Response<AdminTraineeCheckpointAttempt[]>,
+    next: NextFunction
+  ) => {
+    try {
+      res.status(200).json(await mentorService.listMentorAttempts(managerId(req)));
+    } catch (error) {
+      next(error);
+    }
+  };
+
   listTraineeAttempts = async (
     req: Request,
     res: Response<AdminTraineeCheckpointAttempt[]>,

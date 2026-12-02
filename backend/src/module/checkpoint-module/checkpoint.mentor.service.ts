@@ -19,6 +19,16 @@ export class CheckpointMentorService {
     return rows.map(toAdminTraineeCheckpointAttempt);
   };
 
+  /**
+   * The header view's one-stop result list. Every row belongs to a trainee the
+   * mentor is currently assigned, so switching the header tab is equivalent to
+   * opening each trainee page one by one.
+   */
+  listMentorAttempts = async (mentorId: string): Promise<AdminTraineeCheckpointAttempt[]> => {
+    const rows = await repository.listAttemptsForMentor(mentorId);
+    return rows.map(toAdminTraineeCheckpointAttempt);
+  };
+
   getTraineeAttempt = async (
     traineeId: string,
     attemptId: string

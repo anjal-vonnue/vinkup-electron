@@ -148,6 +148,12 @@ export type AdminTraineeCheckpointAttempt = ManagerCheckpointAttemptSummary & {
 /** GET /api/admin/trainees/:traineeId/checkpoints/:attemptId — full result detail. */
 export type AdminTraineeCheckpointAttemptDetail = ManagerCheckpointAttemptDetail;
 
+/**
+ * GET /api/admin/checkpoint-results — submitted attempts by every trainee
+ * currently assigned to the signed-in mentor, newest first.
+ */
+export type AdminMentorCheckpointResults = AdminTraineeCheckpointAttempt[];
+
 /** POST /api/admin/trainees. The response is the new trainee's AdminTraineeSummary (201). */
 export type CreateTraineeRequest = {
   name: string;
