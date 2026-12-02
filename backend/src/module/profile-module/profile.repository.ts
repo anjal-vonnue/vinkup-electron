@@ -4,7 +4,11 @@ export class ProfileRepository {
   findTrainee = (traineeId: string) => {
     return prisma.trainee.findUnique({
       where: { id: traineeId },
-      select: { name: true, email: true },
+      select: {
+        name: true,
+        email: true,
+        mentor: { select: { name: true, email: true } },
+      },
     });
   };
 
