@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import {
   MAX_TERMINALS_PER_TASK,
@@ -15,6 +15,7 @@ import {
   cleanupWorkspace,
   materializeWorkspace,
   prepareWorkspace,
+  PRESERVED_WORKSPACE_SUFFIX,
   reloadWorkspaceFromDisk,
   watchWorkspace,
   writeSupportFiles,
@@ -307,6 +308,49 @@ export class WorkspaceManager {
     // Include closes already running: quitting must wait for those folders too.
     const ids = new Set([...this.sessions.keys(), ...this.closing.keys()]);
     await Promise.allSettled([...ids].map((taskId) => this.close(taskId)));
+  }
+
+  /**
+   * Removes folders left behind by a previous run: a crash, SIGKILL or the shutdown
+   * timeout can skip `closeAll()`. Only folders owned by this run's sessions are kept;
+   * everything else in the base directory is an orphan. Call this once at startup,
+   * before tasks are opened. Removal is best effort so one locked folder cannot block
+   * the others or startup.
+   */
+  async sweepOrphans(): Promise<void> {
+    const entries = await readdir(this.callbacks.baseDir, { withFileTypes: true }).catch(
+      (error: NodeJS.ErrnoException) => {
+        // A first launch has no workspaces folder yet; anything else is worth logging.
+        if (error.code !== 'ENOENT') {
+          console.warn('[workspace] Failed to list workspace folders', error);
+        }
+        return null;
+      }
+    );
+    if (!entries) return;
+
+    const taskIds = new Set<string>();
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const taskId = entry.name.endsWith(PRESERVED_WORKSPACE_SUFFIX)
+        ? entry.name.slice(0, -PRESERVED_WORKSPACE_SUFFIX.length)
+        : entry.name;
+      if (TASK_ID_PATTERN.test(taskId)) taskIds.add(taskId);
+    }
+
+    for (const taskId of taskIds) {
+      try {
+        // Share the open/close chain so an early task open cannot race the sweep.
+        await this.exclusive(taskId, async () => {
+          if (this.sessions.has(taskId) || this.closing.has(taskId)) return;
+          const root = path.join(this.callbacks.baseDir, taskId);
+          await rm(root, { recursive: true, force: true });
+          await rm(`${root}${PRESERVED_WORKSPACE_SUFFIX}`, { recursive: true, force: true });
+        });
+      } catch (error) {
+        console.warn(`[workspace] Failed to remove orphaned workspace ${taskId}`, error);
+      }
+    }
   }
 
   async install(taskIdValue: unknown): Promise<void> {

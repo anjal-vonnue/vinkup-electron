@@ -124,6 +124,12 @@ async function bootstrap(): Promise<void> {
   authManager.onChange(broadcastAuthState);
   localServicePorts = createLocalServicePorts();
   workspaceManager = createWorkspaceManager();
+  // A crash, SIGKILL or the shutdown timeout skips closeAll(), leaving task folders
+  // (often with node_modules) behind. Sweep them in the background so a large folder
+  // does not delay the window; the manager serializes this with any early task open.
+  void workspaceManager.sweepOrphans().catch((error: unknown) => {
+    console.warn('[workspace] Failed to sweep orphaned workspaces', error);
+  });
   registerIpcHandlers();
 
   // Restore in the background so a slow/offline backend never blocks the
