@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClientProvider } from '@tanstack/react-query';
 import type { LeaveRequest } from '@itp/types';
 
 import StaffLeaveRequestsPage from './StaffLeaveRequestsPage';
 import { getLeaveRequestsForReviewer, reviewLeaveRequest } from '../../api/leave';
 import { ApiError } from '../../api/errors';
 import { ToastProvider } from '../../components/Toast';
+import { createTestQueryClient } from '../../test/renderWithQueryClient';
 
 vi.mock('../../api/leave', () => ({
   getLeaveRequestsForReviewer: vi.fn(),
@@ -115,9 +117,11 @@ const mentorRejected: LeaveRequest = {
 
 function renderPage(area: 'admin' | 'manager' = 'admin') {
   return render(
-    <ToastProvider>
-      <StaffLeaveRequestsPage area={area} />
-    </ToastProvider>
+    <QueryClientProvider client={createTestQueryClient()}>
+      <ToastProvider>
+        <StaffLeaveRequestsPage area={area} />
+      </ToastProvider>
+    </QueryClientProvider>
   );
 }
 

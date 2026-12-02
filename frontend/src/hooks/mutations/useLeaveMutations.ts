@@ -9,22 +9,24 @@ type ReviewVariables = {
   body: ReviewLeaveRequestInput;
 };
 
-/** Adds the new request straight to the cached list, then revalidates it. */
+/**
+ * Adds the new request straight to the cached list. The created row is authoritative,
+ * so the list is not re-fetched immediately: a lagging list endpoint would drop it.
+ */
 export function useCreateLeaveRequest() {
   const queryClient = useQueryClient();
   return useMutation<LeaveRequest, ApiError, CreateLeaveRequestInput>({
-    mutationFn: createLeaveRequest,
+    mutationFn: (input) => createLeaveRequest(input),
     onSuccess: (created) => {
       queryClient.setQueryData<LeaveRequest[]>(queryKeys.leave.mine(), (current) => [
         created,
         ...(current ?? []),
       ]);
-      void queryClient.invalidateQueries({ queryKey: queryKeys.leave.mine() });
     },
   });
 }
 
-/** Replaces the reviewed row in the reviewer's cache, then revalidates the list. */
+/** Replaces the reviewed row in the reviewer's cache with the server's response. */
 export function useReviewLeaveRequest(area: LeaveReviewerArea) {
   const queryClient = useQueryClient();
   return useMutation<LeaveRequest, ApiError, ReviewVariables>({
@@ -33,7 +35,6 @@ export function useReviewLeaveRequest(area: LeaveReviewerArea) {
       queryClient.setQueryData<LeaveRequest[]>(queryKeys.leave.reviewer(area), (current) =>
         current?.map((request) => (request.id === updated.id ? updated : request))
       );
-      void queryClient.invalidateQueries({ queryKey: queryKeys.leave.reviewer(area) });
     },
   });
 }

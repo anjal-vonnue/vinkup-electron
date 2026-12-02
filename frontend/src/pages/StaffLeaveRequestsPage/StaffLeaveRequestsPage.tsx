@@ -1,10 +1,6 @@
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import type { LeaveRequest, LeaveStatus } from '@itp/types';
-import {
-  getLeaveRequestsForReviewer,
-  reviewLeaveRequest,
-  type LeaveReviewerArea,
-} from '../../api/leave';
+import type { LeaveReviewerArea } from '../../api/leave';
 import { ApiError } from '../../api/errors';
 import AdminHeader, { type AdminNavItem } from '../../components/AdminHeader';
 import { ErrorState } from '../../components/Common/ErrorState';
@@ -13,6 +9,8 @@ import LeaveReviewHistory from '../../components/LeaveReviewHistory';
 import LeaveStatusBadge from '../../components/LeaveStatusBadge/LeaveStatusBadge';
 import { useToast } from '../../components/Toast';
 import { MANAGER_NAV } from '../../constants/managerNav';
+import { useReviewerLeaveRequests } from '../../hooks/queries/useLeaveQueries';
+import { useReviewLeaveRequest } from '../../hooks/mutations/useLeaveMutations';
 import { formatIstDateTime } from '../../lib/formatDateTime';
 import styles from './StaffLeaveRequestsPage.module.css';
 
@@ -36,37 +34,33 @@ export default function StaffLeaveRequestsPage({ area }: StaffLeaveRequestsPageP
   const toast = useToast();
   const feedbackId = useId();
 
-  const [requests, setRequests] = useState<LeaveRequest[] | null>(null);
-  const [error, setError] = useState<Error | null>(null);
-  const [attempt, setAttempt] = useState(0);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState('');
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [isReviewing, setIsReviewing] = useState(false);
+  const [isRetrying, setIsRetrying] = useState(false);
 
-  const reload = useCallback(async () => {
-    const data = await getLeaveRequestsForReviewer(area);
-    setRequests(data);
-    return data;
-  }, [area]);
+  const requestsQuery = useReviewerLeaveRequests(area);
+  const reviewMutation = useReviewLeaveRequest(area);
 
-  useEffect(() => {
-    let cancelled = false;
-    getLeaveRequestsForReviewer(area)
-      .then((data) => {
-        if (!cancelled) setRequests(data);
-      })
-      .catch((caught: unknown) => {
-        if (!cancelled) {
-          setError(caught instanceof Error ? caught : new Error('Something went wrong.'));
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [area, attempt]);
+  const requests = requestsQuery.data ?? null;
+  const error = isRetrying ? null : (requestsQuery.error ?? null);
+
+  const reload = async () => {
+    const result = await requestsQuery.refetch();
+    return result.data ?? [];
+  };
+
+  const handleRetry = async () => {
+    setIsRetrying(true);
+    try {
+      await requestsQuery.refetch();
+    } finally {
+      setIsRetrying(false);
+    }
+  };
 
   const visible = useMemo(
     () =>
@@ -123,14 +117,13 @@ export default function StaffLeaveRequestsPage({ area }: StaffLeaveRequestsPageP
     setFeedbackError(null);
     setReviewError(null);
     try {
-      const updated = await reviewLeaveRequest(area, selected.id, {
-        decision,
-        ...(note.length > 0 ? { feedback: note } : {}),
+      await reviewMutation.mutateAsync({
+        requestId: selected.id,
+        body: {
+          decision,
+          ...(note.length > 0 ? { feedback: note } : {}),
+        },
       });
-      setRequests(
-        (current) =>
-          current?.map((request) => (request.id === updated.id ? updated : request)) ?? null
-      );
       setFeedback('');
       setFeedbackError(null);
       setReviewError(null);
@@ -148,7 +141,7 @@ export default function StaffLeaveRequestsPage({ area }: StaffLeaveRequestsPageP
           const current = fresh.find((request) => request.id === selected.id);
           if (current) setSelectedId(current.id);
         } catch {
-          setAttempt((n) => n + 1);
+          void requestsQuery.refetch();
         }
       }
       setReviewError(apiError?.message ?? 'Could not review the request. Please try again.');
@@ -183,10 +176,7 @@ export default function StaffLeaveRequestsPage({ area }: StaffLeaveRequestsPageP
             fullPage
             title="Unable to load leave requests"
             message={error.message}
-            onRetry={() => {
-              setError(null);
-              setAttempt((n) => n + 1);
-            }}
+            onRetry={() => void handleRetry()}
           />
         </main>
       </>

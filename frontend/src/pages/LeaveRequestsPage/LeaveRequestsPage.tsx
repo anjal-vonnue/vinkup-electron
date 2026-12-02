@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import { LEAVE_REASON_MAX_LENGTH, LEAVE_SUBJECT_MAX_LENGTH, type LeaveRequest } from '@itp/types';
-import { createLeaveRequest, getMyLeaveRequests } from '../../api/leave';
 import type { ApiError } from '../../api/errors';
 import Header from '../../components/Header';
 import HelpButton from '../../components/HelpButton';
 import LeaveReviewHistory from '../../components/LeaveReviewHistory';
 import LeaveStatusBadge from '../../components/LeaveStatusBadge/LeaveStatusBadge';
+import { useMyLeaveRequests } from '../../hooks/queries/useLeaveQueries';
+import { useCreateLeaveRequest } from '../../hooks/mutations/useLeaveMutations';
 import { formatIstDateTime } from '../../lib/formatDateTime';
 import {
   hasLeaveFormErrors,
@@ -24,37 +25,23 @@ export default function LeaveRequestsPage() {
   const [formError, setFormError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [isRetrying, setIsRetrying] = useState(false);
 
-  const [requests, setRequests] = useState<LeaveRequest[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [listError, setListError] = useState<string | null>(null);
+  const requestsQuery = useMyLeaveRequests();
+  const createRequest = useCreateLeaveRequest();
 
-  const loadRequests = useCallback(() => {
-    setIsLoading(true);
-    setListError(null);
-    getMyLeaveRequests()
-      .then(setRequests)
-      .catch((error: ApiError) => setListError(error.message))
-      .finally(() => setIsLoading(false));
-  }, []);
+  const requests: LeaveRequest[] = requestsQuery.data ?? [];
+  const isLoading = requestsQuery.isPending || isRetrying;
+  const listError = isRetrying ? null : (requestsQuery.error?.message ?? null);
 
-  useEffect(() => {
-    let cancelled = false;
-    // isLoading starts as true, so no synchronous state update is needed here.
-    getMyLeaveRequests()
-      .then((loaded) => {
-        if (!cancelled) setRequests(loaded);
-      })
-      .catch((error: ApiError) => {
-        if (!cancelled) setListError(error.message);
-      })
-      .finally(() => {
-        if (!cancelled) setIsLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const handleRetry = async () => {
+    setIsRetrying(true);
+    try {
+      await requestsQuery.refetch();
+    } finally {
+      setIsRetrying(false);
+    }
+  };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -66,8 +53,10 @@ export default function LeaveRequestsPage() {
 
     setIsSaving(true);
     try {
-      const created = await createLeaveRequest({ subject: subject.trim(), reason: reason.trim() });
-      setRequests((current) => [created, ...current]);
+      const created = await createRequest.mutateAsync({
+        subject: subject.trim(),
+        reason: reason.trim(),
+      });
       setSubject('');
       setReason('');
       setSuccess(`“${created.subject}” was submitted. Your mentor or manager will review it.`);
@@ -178,7 +167,11 @@ export default function LeaveRequestsPage() {
           {!isLoading && listError !== null && (
             <div className={styles.message} role="alert">
               <p>{listError}</p>
-              <button type="button" className={styles.secondaryButton} onClick={loadRequests}>
+              <button
+                type="button"
+                className={styles.secondaryButton}
+                onClick={() => void handleRetry()}
+              >
                 Retry
               </button>
             </div>
