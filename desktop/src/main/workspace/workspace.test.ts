@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { request as httpRequest } from 'node:http';
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer as createTcpServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -420,6 +420,39 @@ describe('WorkspaceManager', () => {
     // A fresh session and fresh workspace, but the persistent cache makes npm unnecessary.
     expect(recorder.calls).toBe(1);
     await second.close('task_install');
+  });
+
+  it('repairs a missing node_modules link before reusing the cache', async () => {
+    const baseDir = await temporaryRoot();
+    const events: WorkspaceEvent[] = [];
+    const recorder = countingInstaller(async (cwd) => {
+      await writeFile(path.join(cwd, 'package-lock.json'), '{"lockfileVersion":3}');
+    });
+    const manager = new WorkspaceManager({
+      baseDir,
+      installer: recorder.installer,
+      emitEvent: (event) => events.push(event),
+      emitTerminalData: () => undefined,
+      emitTerminalExit: () => undefined,
+    });
+    const taskId = 'task_relink';
+    const exited = () =>
+      events.filter((event) => event.type === 'run-exited' && event.kind === 'install');
+    const link = path.join(baseDir, taskId, 'node_modules');
+
+    await manager.open({ taskId, files: { 'package.json': packageJsonFor({}) } });
+    await manager.install(taskId);
+    await vi.waitFor(() => expect(exited()).toHaveLength(1));
+    await rm(link, { recursive: true, force: true });
+
+    // The cache is still ready, but the workspace link is gone. Install should
+    // restore the link instead of reporting success with no node_modules.
+    await manager.install(taskId);
+    await vi.waitFor(() => expect(exited()).toHaveLength(2));
+    expect(exited()[1]).toMatchObject({ exitCode: 0 });
+    expect(recorder.calls).toBe(1);
+    expect((await lstat(link)).isSymbolicLink()).toBe(true);
+    await manager.close(taskId);
   });
 
   it('refuses to open the same task twice with a bad id', async () => {
@@ -1019,6 +1052,51 @@ describe('workspace dependency cache integration', () => {
     await manager.close(taskId);
   });
 
+  it('does not mark a cache ready when package.json changes during install', async () => {
+    const baseDir = await temporaryRoot();
+    const events: WorkspaceEvent[] = [];
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const recorder = countingInstaller(async (cwd) => {
+      await writeFile(path.join(cwd, 'package-lock.json'), '{"lockfileVersion":3}');
+      markStarted();
+      await gate;
+    });
+    const manager = new WorkspaceManager({
+      baseDir,
+      installer: recorder.installer,
+      emitEvent: (event) => events.push(event),
+      emitTerminalData: () => undefined,
+      emitTerminalExit: () => undefined,
+    });
+    const taskId = 'task_install_race';
+    const exited = () =>
+      events.filter((event) => event.type === 'run-exited' && event.kind === 'install');
+
+    await manager.open({ taskId, files: { 'package.json': packageJsonFor({}) } });
+    await manager.install(taskId);
+    await started;
+    await manager.sync(taskId, { 'package.json': packageJsonFor({ axios: '1.0.0' }) });
+    release();
+    await vi.waitFor(() => expect(exited()).toHaveLength(1));
+    expect(exited()[0]).toMatchObject({ exitCode: 0 });
+    expect((await cacheMetadata(baseDir, taskId)).status).toBe('dirty');
+
+    // The next request must run npm again because the completed install no
+    // longer describes the manifest on disk.
+    await manager.install(taskId);
+    await vi.waitFor(() => expect(exited()).toHaveLength(2));
+    expect(recorder.calls).toBe(2);
+    expect((await cacheMetadata(baseDir, taskId)).status).toBe('ready');
+    await manager.close(taskId);
+  });
+
   it('keeps the last successful metadata when an install fails', async () => {
     const baseDir = await temporaryRoot();
     const events: WorkspaceEvent[] = [];
@@ -1161,5 +1239,68 @@ describe('workspace dependency cache integration', () => {
     await manager.close(taskId);
     expect((await cache.cleanup()).removed).toBe(1);
     await expect(stat(metadataPath)).rejects.toThrow();
+  });
+
+  it('excludes a task that is still opening from dependency cache cleanup', async () => {
+    const baseDir = await temporaryRoot();
+    const cache = new DependencyCacheManager({
+      cacheRoot: path.join(baseDir, '.dependency-cache'),
+    });
+    const taskId = 'task_opening_cleanup';
+    const seedDir = path.join(baseDir, 'seed');
+    await mkdir(seedDir, { recursive: true });
+    await writeFile(path.join(seedDir, 'package.json'), packageJsonFor({}));
+    await cache.beginInstall(taskId);
+    await mkdir(cache.nodeModulesDirFor(taskId), { recursive: true });
+    await cache.finishInstall(taskId, seedDir);
+
+    const metadataPath = cache.metadataPathFor(taskId);
+    const metadata: unknown = JSON.parse(await readFile(metadataPath, 'utf8'));
+    await writeFile(
+      metadataPath,
+      JSON.stringify({
+        ...(metadata as Record<string, unknown>),
+        lastUsedAt: new Date(Date.now() - 31 * 24 * 60 * 60 * 1000).toISOString(),
+      })
+    );
+
+    let releaseRestore!: () => void;
+    const restoreGate = new Promise<void>((resolve) => {
+      releaseRestore = resolve;
+    });
+    let markRestoreStarted!: () => void;
+    const restoreStarted = new Promise<void>((resolve) => {
+      markRestoreStarted = resolve;
+    });
+    const originalRestore = cache.restore.bind(cache);
+    const restore = vi
+      .spyOn(cache, 'restore')
+      .mockImplementation(async (taskIdValue, root, definitions) => {
+        markRestoreStarted();
+        await restoreGate;
+        return originalRestore(taskIdValue, root, definitions);
+      });
+    const manager = new WorkspaceManager({
+      baseDir,
+      dependencyCache: cache,
+      emitEvent: () => undefined,
+      emitTerminalData: () => undefined,
+      emitTerminalExit: () => undefined,
+    });
+
+    const opening = manager.open({ taskId, files: { 'package.json': packageJsonFor({}) } });
+    try {
+      await restoreStarted;
+      expect(manager.activeTaskIds().has(taskId)).toBe(true);
+      await expect(cache.cleanup(() => manager.activeTaskIds())).resolves.toMatchObject({
+        removed: 0,
+      });
+      await expect(stat(metadataPath)).resolves.toBeDefined();
+    } finally {
+      releaseRestore();
+      await opening;
+      restore.mockRestore();
+    }
+    await manager.close(taskId);
   });
 });

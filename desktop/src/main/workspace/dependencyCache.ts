@@ -214,7 +214,8 @@ export class DependencyCacheManager {
     if (raw === null) return null;
     try {
       const parsed: unknown = JSON.parse(raw);
-      return isCacheMetadata(parsed) ? parsed : null;
+      // A copied or renamed cache directory must not inherit another task's state.
+      return isCacheMetadata(parsed) && parsed.taskId === taskId ? parsed : null;
     } catch {
       return null;
     }
@@ -260,16 +261,21 @@ export class DependencyCacheManager {
     const taskId = assertTaskIdValue(taskIdValue);
     const metadata = await this.readMetadata(taskId);
     let linked = false;
+    let reusable = false;
     try {
-      linked = await this.ensureLink(taskId, workspaceRoot);
+      // Restore the lockfile first so an open task can match the cached install.
       await this.restoreLockfile(taskId, workspaceRoot);
+      const current = definitions ?? (await readDependencyDefinitions(workspaceRoot));
+      // Check before linking: ensureLink recreates a missing cached directory,
+      // which must not turn a damaged cache back into a reusable one.
+      reusable = await this.isUpToDate(taskId, current);
+      linked = await this.ensureLink(taskId, workspaceRoot);
     } catch (error) {
       console.warn(`[workspace] Could not restore dependency cache for ${taskId}`, error);
       return { linked: false, upToDate: false, metadata, reason: 'invalid' };
     }
 
-    const current = definitions ?? (await readDependencyDefinitions(workspaceRoot));
-    const upToDate = linked && (await this.isUpToDate(taskId, current));
+    const upToDate = linked && reusable;
     if (metadata !== null) {
       const touched: CacheMetadata = { ...metadata, lastUsedAt: this.now().toISOString() };
       await this.writeMetadata(taskId, touched).catch((error: unknown) => {
@@ -378,26 +384,56 @@ export class DependencyCacheManager {
   /**
    * Runs after npm exits successfully: the definition files it may have just
    * updated are copied into the cache, and only then is metadata marked ready.
+   *
+   * `expectedPackageJson` is the content npm started with. If the trainee edits
+   * the manifest while npm is running, the install no longer describes the
+   * files on disk, so the cache is left dirty instead of reusable.
    */
-  async finishInstall(taskIdValue: unknown, workspaceRoot: string): Promise<void> {
+  async finishInstall(
+    taskIdValue: unknown,
+    workspaceRoot: string,
+    expectedPackageJson?: string | null
+  ): Promise<boolean> {
     const taskId = assertTaskIdValue(taskIdValue);
-    await this.ensureLink(taskId, workspaceRoot);
+    const linked = await this.ensureLink(taskId, workspaceRoot);
+    if (!linked) {
+      await this.failInstall(taskId);
+      return false;
+    }
+
     const definitions = await readDependencyDefinitions(workspaceRoot);
+    const hashes = definitionHashes(definitions);
+    if (expectedPackageJson !== undefined) {
+      const expected = definitionHashes({
+        packageJson: expectedPackageJson,
+        lockfile: null,
+      }).packageJsonHash;
+      if (hashes.packageJsonHash !== expected) {
+        await this.failInstall(taskId);
+        return false;
+      }
+    }
+
     const cacheDir = this.cacheDirFor(taskId);
-    if (definitions.packageJson !== null) {
+    if (definitions.packageJson === null) {
+      await rm(path.join(cacheDir, 'package.json'), { force: true });
+    } else {
       await writeFileAtomic(path.join(cacheDir, 'package.json'), definitions.packageJson);
     }
-    if (definitions.lockfile !== null) {
+    if (definitions.lockfile === null) {
+      await rm(path.join(cacheDir, 'package-lock.json'), { force: true });
+    } else {
       await writeFileAtomic(path.join(cacheDir, 'package-lock.json'), definitions.lockfile);
     }
     const now = this.now().toISOString();
     await this.writeMetadata(taskId, {
       ...this.metadataForNewCache(taskId),
-      ...definitionHashes(definitions),
+      ...hashes,
       lastUsedAt: now,
       lastInstalledAt: now,
       status: 'ready',
     });
+    return true;
   }
 
   /** Takes a per-cache lock. Always released, including on error or abort. */

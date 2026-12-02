@@ -190,6 +190,66 @@ describe('dependency cache metadata', () => {
     expect(await cache.readMetadata('task_state')).toBeNull();
     expect(await cache.isUpToDate('task_state', files)).toBe(false);
   });
+
+  it('ignores metadata whose task id does not match its cache directory', async () => {
+    const root = await temporaryRoot();
+    const cacheRoot = path.join(root, 'cache');
+    const workspace = path.join(root, 'workspace');
+    const cache = new DependencyCacheManager({ cacheRoot });
+    await seedCache(cache, workspace, 'task_copied');
+    await patchMetadata(cache, 'task_copied', { taskId: 'task_other' });
+
+    expect(await cache.readMetadata('task_copied')).toBeNull();
+    expect(await cache.isUpToDate('task_copied', await readDependencyDefinitions(workspace))).toBe(
+      false
+    );
+  });
+
+  it('leaves the cache dirty when the manifest changes during an install', async () => {
+    const root = await temporaryRoot();
+    const cacheRoot = path.join(root, 'cache');
+    const workspace = path.join(root, 'workspace');
+    const cache = new DependencyCacheManager({ cacheRoot });
+    const definition = definitions(
+      JSON.stringify({ dependencies: { 'left-pad': '1.0.0' } }),
+      '{"lockfileVersion":3}'
+    );
+    await seedCache(cache, workspace, 'task_manifest_changed', definition);
+    await cache.beginInstall('task_manifest_changed');
+    await writeFile(
+      path.join(workspace, 'package.json'),
+      JSON.stringify({ dependencies: { axios: '1.0.0' } })
+    );
+
+    await expect(
+      cache.finishInstall('task_manifest_changed', workspace, definition.packageJson)
+    ).resolves.toBe(false);
+    expect(await cache.readMetadata('task_manifest_changed')).toMatchObject({ status: 'dirty' });
+  });
+
+  it('removes cached definition files that no longer exist in the workspace', async () => {
+    const root = await temporaryRoot();
+    const cacheRoot = path.join(root, 'cache');
+    const workspace = path.join(root, 'workspace');
+    const cache = new DependencyCacheManager({ cacheRoot });
+    await seedCache(cache, workspace, 'task_removed_definitions');
+    await rm(path.join(workspace, 'package.json'));
+    await rm(path.join(workspace, 'package-lock.json'));
+
+    await cache.beginInstall('task_removed_definitions');
+    await expect(cache.finishInstall('task_removed_definitions', workspace)).resolves.toBe(true);
+    await expect(
+      readFile(path.join(cacheRoot, 'task_removed_definitions', 'package.json'), 'utf8')
+    ).rejects.toThrow();
+    await expect(
+      readFile(path.join(cacheRoot, 'task_removed_definitions', 'package-lock.json'), 'utf8')
+    ).rejects.toThrow();
+    expect(await cache.readMetadata('task_removed_definitions')).toMatchObject({
+      packageJsonHash: null,
+      lockfileHash: null,
+      status: 'ready',
+    });
+  });
 });
 
 describe('cache linking', () => {
@@ -214,6 +274,19 @@ describe('cache linking', () => {
     expect(await readFile(path.join(workspace, 'package-lock.json'), 'utf8')).toContain(
       'lockfileVersion'
     );
+  });
+
+  it('does not reuse a ready cache whose node_modules directory is gone', async () => {
+    const root = await temporaryRoot();
+    const cacheRoot = path.join(root, 'cache');
+    const workspace = path.join(root, 'workspace');
+    const cache = new DependencyCacheManager({ cacheRoot });
+    await seedCache(cache, workspace, 'task_damaged');
+    const files = await readDependencyDefinitions(workspace);
+
+    await rm(cache.nodeModulesDirFor('task_damaged'), { recursive: true, force: true });
+    const restored = await cache.restore('task_damaged', workspace, files);
+    expect(restored).toMatchObject({ linked: true, upToDate: false, reason: 'changed' });
   });
 
   it('detaches the link without deleting cached dependencies', async () => {

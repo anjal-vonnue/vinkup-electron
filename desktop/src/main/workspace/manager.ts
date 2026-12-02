@@ -168,6 +168,8 @@ export class WorkspaceManager {
   private readonly callbacks: WorkspaceManagerCallbacks;
   private readonly dependencyCache: DependencyCacheManager;
   private readonly sessions = new Map<string, WorkspaceSession>();
+  /** Opens that have not created their session yet, so cleanup cannot remove their cache. */
+  private readonly opening = new Map<string, number>();
   /** Closes still removing their folder, so a second close waits instead of skipping it. */
   private readonly closing = new Map<string, Promise<void>>();
   /** Serializes lifecycle work per task so open/close races cannot leak folders. */
@@ -182,9 +184,19 @@ export class WorkspaceManager {
       });
   }
 
-  /** Task ids whose workspace folder must survive a dependency cache sweep. */
+  /** Task ids whose workspace folder or cache must survive a dependency cache sweep. */
   activeTaskIds(): Set<string> {
-    return new Set([...this.sessions.keys(), ...this.closing.keys()]);
+    return new Set([...this.sessions.keys(), ...this.opening.keys(), ...this.closing.keys()]);
+  }
+
+  private beginOpening(taskId: string): void {
+    this.opening.set(taskId, (this.opening.get(taskId) ?? 0) + 1);
+  }
+
+  private endOpening(taskId: string): void {
+    const count = (this.opening.get(taskId) ?? 0) - 1;
+    if (count > 0) this.opening.set(taskId, count);
+    else this.opening.delete(taskId);
   }
 
   getDependencyCache(): DependencyCacheManager {
@@ -200,113 +212,120 @@ export class WorkspaceManager {
 
   async open(input: WorkspaceOpenInput): Promise<WorkspaceOpenResult> {
     const taskId = assertTaskId(input.taskId);
-    return this.exclusive(taskId, async () => {
-      const existing = this.sessions.get(taskId);
-      if (existing) {
-        await writeWorkspaceFiles(existing.root, input.files, existing.written);
-        if (input.supportFiles) await writeSupportFiles(existing.root, input.supportFiles);
-        const host = await resolveHostEnvironment();
-        if (input.requiresPostgres && !existing.database) {
-          existing.database = await resolvePostgresEnvironment(taskId, host.path);
-        }
-        return {
-          previewUrl: existing.server.url,
-          nodeVersion: host.nodeVersion,
-          error: host.error,
-        };
-      }
-
-      const root = path.resolve(this.callbacks.baseDir, taskId);
-      const relative = path.relative(path.resolve(this.callbacks.baseDir), root);
-      if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) {
-        throw new Error('Invalid workspace location.');
-      }
-
-      await prepareWorkspace(root, PRESERVED_WORKSPACE_PATHS);
-      let session: WorkspaceSession | null = null;
-      try {
-        const written = await materializeWorkspace(root, input.files);
-        if (input.supportFiles) await writeSupportFiles(root, input.supportFiles);
-
-        // PostgreSQL and Prisma tasks need the machine's server; fail with a clear
-        // message before anything is started when it is not ready. Checkpoint SQL
-        // questions ask for the same server through `requiresPostgres`.
-        const host = await resolveHostEnvironment();
-        this.dependencyCache.setRuntimeVersion(
-          host.nodeVersion === null
-            ? defaultRuntimeVersion()
-            : runtimeVersionForNode(host.nodeVersion)
-        );
-        // The workspace was just emptied: re-link its node_modules to the
-        // persistent cache and restore the lockfile npm last wrote there.
-        await this.dependencyCache.restore(taskId, root);
-
-        const database =
-          requiresPostgres(taskId, input.files) || input.requiresPostgres === true
-            ? await resolvePostgresEnvironment(taskId, host.path)
-            : null;
-        if (database && input.setupSql?.trim()) {
-          await applySetupSql(database.url, input.setupSql, host.path);
+    this.beginOpening(taskId);
+    try {
+      return await this.exclusive(taskId, async () => {
+        const existing = this.sessions.get(taskId);
+        if (existing) {
+          await writeWorkspaceFiles(existing.root, input.files, existing.written);
+          if (input.supportFiles) await writeSupportFiles(existing.root, input.supportFiles);
+          const host = await resolveHostEnvironment();
+          if (input.requiresPostgres && !existing.database) {
+            existing.database = await resolvePostgresEnvironment(taskId, host.path);
+          }
+          return {
+            previewUrl: existing.server.url,
+            nodeVersion: host.nodeVersion,
+            error: host.error,
+          };
         }
 
-        const watcher = watchWorkspace(root, written, (change) => {
-          this.callbacks.emitEvent({
-            type: 'file-changed',
-            taskId,
-            path: change.path,
-            content: change.content,
+        const root = path.resolve(this.callbacks.baseDir, taskId);
+        const relative = path.relative(path.resolve(this.callbacks.baseDir), root);
+        if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) {
+          throw new Error('Invalid workspace location.');
+        }
+
+        await prepareWorkspace(root, PRESERVED_WORKSPACE_PATHS);
+        let session: WorkspaceSession | null = null;
+        try {
+          const written = await materializeWorkspace(root, input.files);
+          if (input.supportFiles) await writeSupportFiles(root, input.supportFiles);
+
+          // PostgreSQL and Prisma tasks need the machine's server; fail with a clear
+          // message before anything is started when it is not ready. Checkpoint SQL
+          // questions ask for the same server through `requiresPostgres`.
+          const host = await resolveHostEnvironment();
+          this.dependencyCache.setRuntimeVersion(
+            host.nodeVersion === null
+              ? defaultRuntimeVersion()
+              : runtimeVersionForNode(host.nodeVersion)
+          );
+          // The workspace was just emptied: re-link its node_modules to the
+          // persistent cache and restore the lockfile npm last wrote there.
+          await this.dependencyCache.restore(taskId, root);
+
+          const database =
+            requiresPostgres(taskId, input.files) || input.requiresPostgres === true
+              ? await resolvePostgresEnvironment(taskId, host.path)
+              : null;
+          if (database && input.setupSql?.trim()) {
+            await applySetupSql(database.url, input.setupSql, host.path);
+          }
+
+          const watcher = watchWorkspace(root, written, (change) => {
+            this.callbacks.emitEvent({
+              type: 'file-changed',
+              taskId,
+              path: change.path,
+              content: change.content,
+            });
           });
-        });
 
-        const server = await startWorkspaceServer({
-          root,
-          callbacks: {
-            onEvent: (event) => {
-              this.callbacks.emitEvent({ ...event, taskId });
+          const server = await startWorkspaceServer({
+            root,
+            callbacks: {
+              onEvent: (event) => {
+                this.callbacks.emitEvent({ ...event, taskId });
+              },
+              onClose: () => {
+                session?.staticPreviewDisposer?.();
+                if (session) session.staticPreviewDisposer = null;
+              },
             },
-            onClose: () => {
-              session?.staticPreviewDisposer?.();
-              if (session) session.staticPreviewDisposer = null;
-            },
-          },
-        });
+          });
 
-        session = {
-          taskId,
-          root,
-          written,
-          watcher,
-          server,
-          staticPreviewDisposer: null,
-          terminals: new Map(),
-          nextTerminalNumber: 1,
-          install: null,
-          installWork: null,
-          installAbort: null,
-          run: null,
-          servers: new Map(),
-          portMonitors: new Map(),
-          pendingPorts: new Set(),
-          database,
-          closed: false,
-        };
+          session = {
+            taskId,
+            root,
+            written,
+            watcher,
+            server,
+            staticPreviewDisposer: null,
+            terminals: new Map(),
+            nextTerminalNumber: 1,
+            install: null,
+            installWork: null,
+            installAbort: null,
+            run: null,
+            servers: new Map(),
+            portMonitors: new Map(),
+            pendingPorts: new Set(),
+            database,
+            closed: false,
+          };
 
-        // Only HTML/CSS/JavaScript previews come from this app-managed server.
-        // React and other Node courses keep their terminal-discovered dev servers.
-        const register = this.callbacks.registerStaticPreview;
-        if (usesTrustedStaticPreview(taskId) && register) {
-          session.staticPreviewDisposer = register(taskId, server.port, () => server.isListening());
+          // Only HTML/CSS/JavaScript previews come from this app-managed server.
+          // React and other Node courses keep their terminal-discovered dev servers.
+          const register = this.callbacks.registerStaticPreview;
+          if (usesTrustedStaticPreview(taskId) && register) {
+            session.staticPreviewDisposer = register(taskId, server.port, () =>
+              server.isListening()
+            );
+          }
+          this.sessions.set(taskId, session);
+        } catch (error) {
+          if (session) await this.disposeSession(session);
+          else await cleanupWorkspace(root, PRESERVED_WORKSPACE_PATHS).catch(() => undefined);
+          throw error;
         }
-        this.sessions.set(taskId, session);
-      } catch (error) {
-        if (session) await this.disposeSession(session);
-        else await cleanupWorkspace(root, PRESERVED_WORKSPACE_PATHS).catch(() => undefined);
-        throw error;
-      }
 
-      const host = await resolveHostEnvironment();
-      return { previewUrl: session.server.url, nodeVersion: host.nodeVersion, error: host.error };
-    });
+        const host = await resolveHostEnvironment();
+        return { previewUrl: session.server.url, nodeVersion: host.nodeVersion, error: host.error };
+      });
+    } finally {
+      this.endOpening(taskId);
+    }
   }
 
   getPreviewUrl(taskIdValue: unknown): string {
@@ -386,7 +405,9 @@ export class WorkspaceManager {
             // Re-read under the lock: another session may have installed while
             // this request waited, or the trainee may have edited files meanwhile.
             const definitions = await readDependencyDefinitions(session.root);
-            if (await this.dependencyCache.isUpToDate(taskId, definitions)) {
+            // Re-link too: a terminal may have removed node_modules since open.
+            const restored = await this.dependencyCache.restore(taskId, session.root, definitions);
+            if (restored.upToDate) {
               // Reopened task with unchanged dependencies: no npm, works offline.
               this.emitInstallExited(session, 0);
               return;
@@ -424,7 +445,11 @@ export class WorkspaceManager {
             if (session.install === process) session.install = null;
             if (exitCode === 0) {
               // npm may have rewritten the lockfile; cache exactly what succeeded.
-              await this.dependencyCache.finishInstall(taskId, session.root);
+              await this.dependencyCache.finishInstall(
+                taskId,
+                session.root,
+                definitions.packageJson
+              );
             } else {
               await this.dependencyCache.failInstall(taskId);
             }
