@@ -5,6 +5,7 @@ import {
   MAX_TERMINALS_PER_TASK,
   type TerminalDataEvent,
   type TerminalExitEvent,
+  type WorkspaceDatabaseResetResult,
   type WorkspaceEnvironment,
   type WorkspaceEvent,
   type WorkspaceOpenInput,
@@ -36,6 +37,7 @@ import { openTerminal, type TerminalProcess } from './pty';
 import {
   applySetupSql,
   requiresPostgres,
+  resetPostgresDatabase,
   resolvePostgresEnvironment,
   type PostgresEnvironment,
 } from './postgres';
@@ -89,6 +91,8 @@ type WorkspaceSession = {
   pendingPorts: Set<number>;
   /** Set for Prisma tasks: the course database and the test database URLs. */
   database: PostgresEnvironment | null;
+  /** Checkpoint SQL: schema loaded on open and reapplied after a database reset. */
+  setupSql: string | null;
   closed: boolean;
 };
 
@@ -140,6 +144,10 @@ export class WorkspaceManager {
   private readonly closing = new Map<string, Promise<void>>();
   /** Serializes lifecycle work per task so open/close races cannot leak folders. */
   private readonly chains = new Map<string, Promise<unknown>>();
+  /** Rejects repeated reset clicks before they queue another drop. */
+  private readonly pendingResets = new Set<string>();
+  /** Rejects two tasks resetting the same shared course database at once. */
+  private readonly resettingDatabases = new Set<string>();
 
   constructor(callbacks: WorkspaceManagerCallbacks) {
     this.callbacks = callbacks;
@@ -163,10 +171,17 @@ export class WorkspaceManager {
         if (input.requiresPostgres && !existing.database) {
           existing.database = await resolvePostgresEnvironment(taskId, host.path);
         }
+        if (input.setupSql?.trim() && input.setupSql !== existing.setupSql) {
+          existing.setupSql = input.setupSql;
+          if (existing.database) {
+            await applySetupSql(existing.database.url, input.setupSql, host.path);
+          }
+        }
         return {
           previewUrl: existing.server.url,
           nodeVersion: host.nodeVersion,
           error: host.error,
+          databaseName: existing.database?.database ?? null,
         };
       }
 
@@ -232,6 +247,7 @@ export class WorkspaceManager {
           portMonitors: new Map(),
           pendingPorts: new Set(),
           database,
+          setupSql: input.setupSql ?? null,
           closed: false,
         };
 
@@ -249,7 +265,12 @@ export class WorkspaceManager {
       }
 
       const host = await resolveHostEnvironment();
-      return { previewUrl: session.server.url, nodeVersion: host.nodeVersion, error: host.error };
+      return {
+        previewUrl: session.server.url,
+        nodeVersion: host.nodeVersion,
+        error: host.error,
+        databaseName: session.database?.database ?? null,
+      };
     });
   }
 
@@ -283,6 +304,40 @@ export class WorkspaceManager {
       const session = this.requireSession(taskId);
       return reloadWorkspaceFromDisk(session.root);
     });
+  }
+
+  async resetDatabase(taskIdValue: unknown): Promise<WorkspaceDatabaseResetResult> {
+    const taskId = assertTaskId(taskIdValue);
+    if (this.pendingResets.has(taskId)) {
+      throw new Error('A database reset is already in progress for this task.');
+    }
+
+    // Reserve the shared database before queueing so two tasks in one course cannot
+    // both drop it, even when their per-task lifecycle chains run at the same time.
+    const databaseName = this.sessions.get(taskId)?.database?.database ?? null;
+    if (databaseName && this.resettingDatabases.has(databaseName)) {
+      throw new Error(`A reset of the "${databaseName}" database is already in progress.`);
+    }
+
+    this.pendingResets.add(taskId);
+    if (databaseName) this.resettingDatabases.add(databaseName);
+
+    try {
+      return await this.exclusive(taskId, async () => {
+        const session = this.requireSession(taskId);
+        if (session.closed) throw new Error('The workspace is closed.');
+
+        const database = session.database;
+        if (!database) throw new Error('This task does not use a PostgreSQL database.');
+
+        const host = await resolveHostEnvironment();
+        await resetPostgresDatabase(database, session.setupSql, host.path);
+        return { database: database.database };
+      });
+    } finally {
+      this.pendingResets.delete(taskId);
+      if (databaseName) this.resettingDatabases.delete(databaseName);
+    }
   }
 
   async close(taskIdValue: unknown): Promise<void> {

@@ -123,6 +123,13 @@ export type WorkspaceOpenInput = {
 export type WorkspaceOpenResult = WorkspaceEnvironment & {
   /** Loopback URL of the workspace's preview HTTP server. */
   previewUrl: string;
+  /** The task's PostgreSQL database, or null when it does not use one. */
+  databaseName?: string | null;
+};
+
+export type WorkspaceDatabaseResetResult = {
+  /** The database that was dropped, recreated and had its setup SQL reapplied. */
+  database: string;
 };
 
 export type WorkspaceSyncInput = WorkspaceOpenInput;
@@ -179,6 +186,8 @@ export interface WorkspaceApi {
   /** Reads every editable text file back from disk. */
   reload: (taskId: string) => Promise<Record<string, string>>;
   close: (taskId: string) => Promise<void>;
+  /** Drops and recreates the task's PostgreSQL database, then reapplies its setup SQL. */
+  resetDatabase: (taskId: string) => Promise<WorkspaceDatabaseResetResult>;
   getEnvironment: () => Promise<WorkspaceEnvironment>;
   /** Returns an unsubscribe function. */
   onEvent: (listener: (event: WorkspaceEvent) => void) => () => void;

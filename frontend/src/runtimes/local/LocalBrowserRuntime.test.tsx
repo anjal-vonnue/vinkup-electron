@@ -178,6 +178,7 @@ beforeEach(() => {
     sync: vi.fn(() => Promise.resolve()),
     reload: vi.fn(() => Promise.resolve({})),
     close: vi.fn(() => Promise.resolve()),
+    resetDatabase: vi.fn(() => Promise.resolve({ database: 'support_tickets' })),
     getEnvironment: vi.fn(() =>
       Promise.resolve({
         nodeVersion: '24.0.0',

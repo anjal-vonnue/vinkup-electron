@@ -1,11 +1,13 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import {
   PostgresUnavailableError,
+  assertResettableDatabase,
   baseUrlFor,
   databaseNameFor,
   databasePlanFor,
   requiresPostgres,
+  resetPostgresDatabase,
   resolvePostgresEnvironment,
   urlFor,
 } from './postgres';
@@ -13,6 +15,10 @@ import {
 const TEST_TASK_ID = 'it-course-day-01-t-1';
 const TEST_DATABASE = databaseNameFor(TEST_TASK_ID);
 const TEST_DATABASE_TEST = `${TEST_DATABASE}_test`;
+/** Separate from the workspace tests, so the reset suite can run on its own. */
+const RESET_TASK_ID = 'it-reset-course-day-01-t-1';
+const RESET_DATABASE = databaseNameFor(RESET_TASK_ID);
+const RESET_DATABASE_TEST = `${RESET_DATABASE}_test`;
 
 const packageJson = (deps: Record<string, string>) => JSON.stringify({ dependencies: deps });
 
@@ -46,6 +52,38 @@ function dropTestDatabases(): void {
   } catch {
     // Best effort: a leftover database does not fail the suite.
   }
+}
+
+function dropResetDatabases(): void {
+  try {
+    psql(`DROP DATABASE IF EXISTS "${RESET_DATABASE_TEST}"`);
+    psql(`DROP DATABASE IF EXISTS "${RESET_DATABASE}"`);
+  } catch {
+    // Best effort: a leftover database does not fail the suite.
+  }
+}
+
+function databaseUrl(database: string): string {
+  return urlFor(database, baseUrlFor());
+}
+
+function query(database: string, sql: string): string {
+  return execFileSync('psql', [databaseUrl(database), '-Atqc', sql], {
+    encoding: 'utf8',
+    timeout: 5_000,
+  }).trim();
+}
+
+async function waitForActiveConnection(database: string): Promise<void> {
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    const count = query(
+      'postgres',
+      `select count(*) from pg_stat_activity where datname = '${database}' and query like '%pg_sleep%'`
+    );
+    if (count !== '0') return;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error('psql did not connect in time.');
 }
 
 describe('databaseNameFor', () => {
@@ -181,6 +219,123 @@ describe('resolvePostgresEnvironment', () => {
       const second = await resolvePostgresEnvironment(TEST_TASK_ID, process.env.PATH ?? '');
       expect(second.url).toBe(first.url);
       dropTestDatabases();
+    });
+  });
+});
+
+describe('assertResettableDatabase', () => {
+  it('refuses system databases and unsafe names', () => {
+    expect(() => assertResettableDatabase('postgres')).toThrow(/system database/);
+    expect(() => assertResettableDatabase('template0')).toThrow(/system database/);
+    expect(() => assertResettableDatabase('template1')).toThrow(/system database/);
+    expect(() => assertResettableDatabase('bad-name')).toThrow(/Invalid database name/);
+    expect(() => assertResettableDatabase('a'.repeat(64))).toThrow(/Invalid database name/);
+  });
+});
+
+describe('resetPostgresDatabase', () => {
+  const describePostgres = postgresAvailable() ? describe : describe.skip;
+
+  describePostgres('with a running server', () => {
+    it('drops and recreates the course database', async () => {
+      dropResetDatabases();
+      try {
+        const environment = await resolvePostgresEnvironment(RESET_TASK_ID, process.env.PATH ?? '');
+        query(RESET_DATABASE, 'create table customers (id int); insert into customers values (1);');
+
+        await resetPostgresDatabase(environment, null, process.env.PATH ?? '');
+
+        expect(query(RESET_DATABASE, "select to_regclass('public.customers') is null")).toBe('t');
+      } finally {
+        dropResetDatabases();
+      }
+    });
+
+    it('reapplies setup SQL even though the marker existed before the reset', async () => {
+      dropResetDatabases();
+      try {
+        const environment = await resolvePostgresEnvironment(RESET_TASK_ID, process.env.PATH ?? '');
+        const setupSql = 'create table customers (id int); insert into customers values (1);';
+
+        await resetPostgresDatabase(environment, setupSql, process.env.PATH ?? '');
+        expect(query(RESET_DATABASE, 'select count(*) from customers')).toBe('1');
+        expect(
+          query(RESET_DATABASE, "select to_regclass('public.vinkup_checkpoint_setup') is not null")
+        ).toBe('t');
+
+        // The previous marker must not make the second reset skip its setup.
+        await resetPostgresDatabase(environment, setupSql, process.env.PATH ?? '');
+        expect(query(RESET_DATABASE, 'select count(*) from customers')).toBe('1');
+      } finally {
+        dropResetDatabases();
+      }
+    });
+
+    it('does not touch another database', async () => {
+      dropResetDatabases();
+      const sentinel = 'vinkup_it_sentinel';
+      try {
+        psql(`DROP DATABASE IF EXISTS "${sentinel}"`);
+        psql(`CREATE DATABASE "${sentinel}"`);
+        query(sentinel, 'create table keep_me (id int); insert into keep_me values (1);');
+        const environment = await resolvePostgresEnvironment(RESET_TASK_ID, process.env.PATH ?? '');
+
+        await resetPostgresDatabase(environment, null, process.env.PATH ?? '');
+
+        expect(query(sentinel, 'select count(*) from keep_me')).toBe('1');
+      } finally {
+        psql(`DROP DATABASE IF EXISTS "${sentinel}"`);
+        dropResetDatabases();
+      }
+    });
+
+    it('drops the database while a client is still connected', async () => {
+      dropResetDatabases();
+      let psqlProcess: ReturnType<typeof spawn> | null = null;
+      try {
+        const environment = await resolvePostgresEnvironment(RESET_TASK_ID, process.env.PATH ?? '');
+        query(RESET_DATABASE, 'create table customers (id int);');
+        psqlProcess = spawn('psql', [databaseUrl(RESET_DATABASE), '-c', 'select pg_sleep(30)'], {
+          stdio: 'ignore',
+        });
+        await waitForActiveConnection(RESET_DATABASE);
+
+        await resetPostgresDatabase(environment, null, process.env.PATH ?? '');
+
+        expect(query(RESET_DATABASE, "select to_regclass('public.customers') is null")).toBe('t');
+      } finally {
+        psqlProcess?.kill('SIGKILL');
+        dropResetDatabases();
+      }
+    }, 20_000);
+
+    it('reports a setup failure after recreating the database', async () => {
+      dropResetDatabases();
+      try {
+        const environment = await resolvePostgresEnvironment(RESET_TASK_ID, process.env.PATH ?? '');
+        await expect(
+          resetPostgresDatabase(environment, 'create table broken (', process.env.PATH ?? '')
+        ).rejects.toThrow(/setup SQL failed/);
+
+        expect(query(RESET_DATABASE, "select to_regclass('public.broken') is null")).toBe('t');
+        expect(
+          query(RESET_DATABASE, "select to_regclass('public.vinkup_checkpoint_setup') is null")
+        ).toBe('t');
+      } finally {
+        dropResetDatabases();
+      }
+    });
+
+    it('reports a missing psql while dropping', async () => {
+      dropResetDatabases();
+      try {
+        const environment = await resolvePostgresEnvironment(RESET_TASK_ID, process.env.PATH ?? '');
+        await expect(resetPostgresDatabase(environment, null, '/nonexistent')).rejects.toThrow(
+          /PostgreSQL was not found/
+        );
+      } finally {
+        dropResetDatabases();
+      }
     });
   });
 });

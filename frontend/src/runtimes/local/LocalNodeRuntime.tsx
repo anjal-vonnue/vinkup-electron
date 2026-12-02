@@ -1,7 +1,9 @@
 import { lazy, Suspense, useCallback, useState } from 'react';
-import { Globe, Monitor, RotateCcw, SquareTerminal } from 'lucide-react';
+import { DatabaseZap, Globe, Monitor, RotateCcw, SquareTerminal } from 'lucide-react';
 import type { TaskResponse } from '@itp/types';
+import ConfirmDialog from '../../components/ConfirmDialog';
 import ResultPaneFrame from '../../components/ResultPaneFrame';
+import { useToast } from '../../components/Toast';
 import { useMarkWork } from '../../pages/TaskPage/state/WorkActivityContext';
 import { useWorkspaceState } from '../../pages/TaskPage/state/WorkspaceContext';
 import { useRegisterRunner } from '../runnerContext';
@@ -47,8 +49,12 @@ export default function LocalNodeRuntime({ task, isVisible }: LocalNodeRuntimePr
     setupSql: task.setupSql,
   });
   const markWork = useMarkWork();
+  const toast = useToast();
 
   const [activeTab, setActiveTab] = useState('terminal');
+  const [isResetOpen, setIsResetOpen] = useState(false);
+  const [isResetting, setIsResetting] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
 
   const blockedError =
     workspace.status === 'error'
@@ -136,6 +142,50 @@ export default function LocalNodeRuntime({ task, isVisible }: LocalNodeRuntimePr
         Starting…
       </span>
     ) : null;
+
+  async function confirmReset() {
+    setIsResetting(true);
+    setResetError(null);
+    try {
+      const result = await workspace.resetDatabase();
+      setIsResetOpen(false);
+      toast.show({
+        message: `Database "${result.database}" was reset.`,
+        variant: 'success',
+      });
+    } catch (reason: unknown) {
+      const message = reason instanceof Error ? reason.message : String(reason);
+      setResetError(message);
+      toast.show({ message, variant: 'error', durationMs: 7000 });
+    } finally {
+      setIsResetting(false);
+    }
+  }
+
+  const toolbarEnd = (
+    <div className={styles.toolbar}>
+      {pill}
+      {workspace.databaseName && (
+        <button
+          type="button"
+          className={styles.iconButton}
+          aria-label="Reset database"
+          title="Reset database"
+          disabled={isResetting || workspace.status !== 'ready'}
+          onClick={() => {
+            setResetError(null);
+            setIsResetOpen(true);
+          }}
+        >
+          {isResetting ? (
+            <span className={styles.spinner} aria-hidden="true" />
+          ) : (
+            <DatabaseZap size={14} aria-hidden="true" />
+          )}
+        </button>
+      )}
+    </div>
+  );
 
   let body;
   if (blockedError) {
@@ -231,21 +281,41 @@ export default function LocalNodeRuntime({ task, isVisible }: LocalNodeRuntimePr
   }
 
   return (
-    <ResultPaneFrame
-      tabs={[
-        { id: 'terminal', label: 'Terminal', icon: SquareTerminal },
-        ...servers.map((server, index) => ({
-          id: previewTabId(server.port),
-          label: index === 0 ? 'Preview' : `Preview ${index + 1}`,
-          icon: Globe,
-          badge: { text: `:${server.port}`, tone: 'neutral' as const },
-        })),
-      ]}
-      activeTab={shownTab}
-      onTabChange={setActiveTab}
-      toolbarEnd={pill}
-    >
-      <div className={styles.body}>{body}</div>
-    </ResultPaneFrame>
+    <>
+      <ResultPaneFrame
+        tabs={[
+          { id: 'terminal', label: 'Terminal', icon: SquareTerminal },
+          ...servers.map((server, index) => ({
+            id: previewTabId(server.port),
+            label: index === 0 ? 'Preview' : `Preview ${index + 1}`,
+            icon: Globe,
+            badge: { text: `:${server.port}`, tone: 'neutral' as const },
+          })),
+        ]}
+        activeTab={shownTab}
+        onTabChange={setActiveTab}
+        toolbarEnd={toolbarEnd}
+      >
+        <div className={styles.body}>{body}</div>
+      </ResultPaneFrame>
+
+      <ConfirmDialog
+        open={isResetOpen}
+        title="Reset your database?"
+        confirmLabel="Reset database"
+        tone="danger"
+        isConfirming={isResetting}
+        error={resetError}
+        onConfirm={() => void confirmReset()}
+        onCancel={() => {
+          setIsResetOpen(false);
+          setResetError(null);
+        }}
+      >
+        This permanently deletes every table and row in the{' '}
+        <strong>{workspace.databaseName ?? 'task'}</strong> database on this machine. It cannot be
+        undone. Your task files are not affected. Open psql sessions may be disconnected.
+      </ConfirmDialog>
+    </>
   );
 }
