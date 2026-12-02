@@ -1,9 +1,11 @@
 import type {
   AdminAnalytics,
   AdminAnalyticsQuery,
-   AdminFeedbackEntry,
+  AdminFeedbackEntry,
   AdminFlagEvent,
   AdminTaskCode,
+  AdminTraineeCheckpointAttempt,
+  AdminTraineeCheckpointAttemptDetail,
   AdminTraineeDetail,
   AdminTraineeSummary,
   CreateTraineeRequest,
@@ -81,6 +83,27 @@ export async function getAdminTaskReviews(
 
 export async function getAdminTraineeFeedback(traineeId: string): Promise<AdminFeedbackEntry[]> {
   const res = await apiClient.get<AdminFeedbackEntry[]>(`/admin/trainees/${traineeId}/feedback`);
+  return res.data;
+}
+
+/** GET /admin/trainees/:traineeId/checkpoints — this trainee's submitted attempts, newest first. */
+export async function getAdminTraineeCheckpoints(
+  traineeId: string
+): Promise<AdminTraineeCheckpointAttempt[]> {
+  const res = await apiClient.get<AdminTraineeCheckpointAttempt[]>(
+    `/admin/trainees/${traineeId}/checkpoints`
+  );
+  return res.data;
+}
+
+/** GET /admin/trainees/:traineeId/checkpoints/:attemptId — read-only result detail. */
+export async function getAdminTraineeCheckpointAttempt(
+  traineeId: string,
+  attemptId: string
+): Promise<AdminTraineeCheckpointAttemptDetail> {
+  const res = await apiClient.get<AdminTraineeCheckpointAttemptDetail>(
+    `/admin/trainees/${traineeId}/checkpoints/${attemptId}`
+  );
   return res.data;
 }
 
