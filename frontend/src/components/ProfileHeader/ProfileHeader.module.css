@@ -61,6 +61,53 @@
   overflow-wrap: break-word;
 }
 
+/* The mentor responsible for this trainee, under the identity details. */
+.mentor {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+
+  margin-top: 12px;
+}
+
+.mentorLabel {
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.mentorDetails {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+
+  margin: 0;
+}
+
+.mentorName {
+  color: var(--color-text-primary);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.mentorEmail {
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.mentorEmpty {
+  margin: 0;
+
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  font-style: italic;
+}
+
 /* Same label style as the stats below (TOTAL TIME, ACTIVE CODING, ...). */
 .course {
   display: flex;
