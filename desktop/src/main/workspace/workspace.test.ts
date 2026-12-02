@@ -452,6 +452,84 @@ describe('WorkspaceManager', () => {
     await closing;
   });
 
+  it('removes workspace folders left behind by a previous run', async () => {
+    const baseDir = await temporaryRoot();
+    const staleRoot = path.join(baseDir, 'task_stale');
+    const stalePreserved = `${staleRoot}.preserved`;
+    await mkdir(path.join(staleRoot, 'node_modules', 'pkg'), { recursive: true });
+    await writeFile(path.join(staleRoot, 'index.js'), 'old');
+    await mkdir(path.join(stalePreserved, '.vinkup', 'db'), { recursive: true });
+    await writeFile(path.join(stalePreserved, '.vinkup', 'db', 'data'), 'rows');
+
+    // Anything that is not a task folder must survive the sweep.
+    const unrelated = path.join(baseDir, 'keep.me');
+    await mkdir(unrelated);
+    await writeFile(path.join(baseDir, 'notes.txt'), 'keep');
+
+    const manager = new WorkspaceManager({
+      baseDir,
+      emitEvent: () => undefined,
+      emitTerminalData: () => undefined,
+      emitTerminalExit: () => undefined,
+    });
+    await manager.sweepOrphans();
+
+    await expect(stat(staleRoot)).rejects.toThrow();
+    await expect(stat(stalePreserved)).rejects.toThrow();
+    expect(await readFile(path.join(baseDir, 'notes.txt'), 'utf8')).toBe('keep');
+    expect((await stat(unrelated)).isDirectory()).toBe(true);
+  });
+
+  it('keeps workspace folders owned by an open session', async () => {
+    const baseDir = await temporaryRoot();
+    const manager = new WorkspaceManager({
+      baseDir,
+      emitEvent: () => undefined,
+      emitTerminalData: () => undefined,
+      emitTerminalExit: () => undefined,
+    });
+    await manager.open({ taskId: 'task_live', files: { 'index.js': 'live' } });
+
+    await manager.sweepOrphans();
+
+    expect(await readFile(path.join(baseDir, 'task_live', 'index.js'), 'utf8')).toBe('live');
+    await manager.close('task_live');
+  });
+
+  it('ignores a missing workspace base directory', async () => {
+    const baseDir = path.join(await temporaryRoot(), 'missing');
+    const manager = new WorkspaceManager({
+      baseDir,
+      emitEvent: () => undefined,
+      emitTerminalData: () => undefined,
+      emitTerminalExit: () => undefined,
+    });
+
+    await expect(manager.sweepOrphans()).resolves.toBeUndefined();
+  });
+
+  it('does not delete a task that opens while the sweep is running', async () => {
+    const baseDir = await temporaryRoot();
+    const root = path.join(baseDir, 'task_race');
+    await mkdir(root, { recursive: true });
+    await writeFile(path.join(root, 'index.js'), 'old');
+
+    const manager = new WorkspaceManager({
+      baseDir,
+      emitEvent: () => undefined,
+      emitTerminalData: () => undefined,
+      emitTerminalExit: () => undefined,
+    });
+    const [, opened] = await Promise.all([
+      manager.sweepOrphans(),
+      manager.open({ taskId: 'task_race', files: { 'index.js': 'new' } }),
+    ]);
+
+    expect(opened.previewUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    expect(await readFile(path.join(root, 'index.js'), 'utf8')).toBe('new');
+    await manager.close('task_race');
+  });
+
   it('passes DATABASE_URL to a Prisma task', async () => {
     if (!postgresReachable()) return;
     const baseDir = await temporaryRoot();

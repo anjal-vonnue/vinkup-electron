@@ -19,6 +19,8 @@ export type ExternalFileChange = {
   content: string | null;
 };
 
+/** Folder that carries a task's preserved database between opens. */
+export const PRESERVED_WORKSPACE_SUFFIX = '.preserved';
 const WATCH_DELAY_MS = 200;
 
 function tempPathFor(target: string): string {
@@ -45,7 +47,7 @@ async function writeFileAtomic(target: string, content: string): Promise<void> {
  * A database left behind by `cleanupWorkspace` is restored too.
  */
 export async function prepareWorkspace(root: string, preserve: string[] = []): Promise<void> {
-  const keepRoot = `${root}.preserved`;
+  const keepRoot = `${root}${PRESERVED_WORKSPACE_SUFFIX}`;
 
   if (preserve.length > 0) {
     for (const relativePath of preserve) {
@@ -247,7 +249,7 @@ export async function workspaceDirectorySize(root: string): Promise<number> {
 
 export async function cleanupWorkspace(root: string, preserve: string[] = []): Promise<void> {
   if (preserve.length > 0) {
-    const keepRoot = `${root}.preserved`;
+    const keepRoot = `${root}${PRESERVED_WORKSPACE_SUFFIX}`;
     for (const relativePath of preserve) {
       const source = path.join(root, relativePath);
       try {
