@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { clear, keys } from 'idb-keyval';
 import { MemoryRouter, Route, Routes } from 'react-router';
+import { QueryClientProvider } from '@tanstack/react-query';
 import type { DayCurrentStatus, DayTask, DayIntegrityResponse } from '@itp/types';
 import { ApiError } from '../../api/errors';
 import { mockDayContents } from '../../api/dayOverview';
@@ -18,6 +19,7 @@ import { getTaskReview } from '../../api/tasks';
 import { markTaskCommentRead } from '../../api/dashboard';
 import { RealtimeProvider } from '../../context/RealtimeProvider';
 import { installFakeEventSource } from '../../test/fakeEventSource';
+import { createTestQueryClient } from '../../test/renderWithQueryClient';
 import DayOverviewPage from './DayOverviewPage';
 
 vi.mock('../../api/days');
@@ -55,13 +57,15 @@ const openStatus = { isLocked: false, isCompleted: false } as DayCurrentStatus;
 
 function renderPage() {
   return render(
-    <RealtimeProvider enabled>
-      <MemoryRouter initialEntries={[`/days/${dayId}`]}>
-        <Routes>
-          <Route path="/days/:dayId" element={<DayOverviewPage />} />
-        </Routes>
-      </MemoryRouter>
-    </RealtimeProvider>
+    <QueryClientProvider client={createTestQueryClient()}>
+      <RealtimeProvider enabled>
+        <MemoryRouter initialEntries={[`/days/${dayId}`]}>
+          <Routes>
+            <Route path="/days/:dayId" element={<DayOverviewPage />} />
+          </Routes>
+        </MemoryRouter>
+      </RealtimeProvider>
+    </QueryClientProvider>
   );
 }
 
@@ -249,7 +253,7 @@ describe('DayOverviewPage: completing the day', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: /submit day/i }));
 
-    expect(completeDay).toHaveBeenCalledWith(dayId);
+    await waitFor(() => expect(completeDay).toHaveBeenCalledWith(dayId));
     expect(await screen.findByText('Day completed')).toBeInTheDocument();
     const successHeading = await screen.findByRole('heading', { name: 'Day submitted!' });
     expect(successHeading.closest('[role="status"]')).toHaveAttribute('aria-live', 'polite');
@@ -263,7 +267,7 @@ describe('DayOverviewPage: completing the day', () => {
     fireEvent.click(submitButton);
     fireEvent.click(submitButton);
 
-    expect(completeDay).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(completeDay).toHaveBeenCalledTimes(1));
     expect(await screen.findByRole('button', { name: /submitting/i })).toBeDisabled();
     expect(screen.queryByRole('heading', { name: 'Day submitted!' })).not.toBeInTheDocument();
   });
@@ -353,7 +357,7 @@ describe('DayOverviewPage: daily journal', () => {
     fireEvent.change(textarea, { target: { value: 'Learned Prisma' } });
     fireEvent.click(screen.getByRole('button', { name: /save journal/i }));
 
-    expect(saveJournal).toHaveBeenCalledWith(dayId, 'Learned Prisma');
+    await waitFor(() => expect(saveJournal).toHaveBeenCalledWith(dayId, 'Learned Prisma'));
     expect(await screen.findByText('Saved successfully')).toBeInTheDocument();
   });
 
