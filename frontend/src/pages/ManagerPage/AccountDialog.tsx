@@ -2,11 +2,11 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import type { ManagerStaffMember, ManagerStaffRole, ManagerTrainee } from '@itp/types';
 import { ApiError } from '../../api/errors';
 import {
-  createManagerStaff,
-  createManagerTrainee,
-  updateManagerStaff,
-  updateManagerTrainee,
-} from '../../api/manager';
+  useCreateManagerStaff,
+  useCreateManagerTrainee,
+  useUpdateManagerStaff,
+  useUpdateManagerTrainee,
+} from '../../hooks/mutations/useManagerMutations';
 import styles from './AccountDialog.module.css';
 
 type DialogTarget =
@@ -82,7 +82,16 @@ export default function AccountDialog({ target, mentors, onClose, onSaved }: Acc
   const [assignedMentorId, setAssignedMentorId] = useState('');
   const [errors, setErrors] = useState<FieldErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
+
+  const createStaff = useCreateManagerStaff();
+  const updateStaff = useUpdateManagerStaff();
+  const createTrainee = useCreateManagerTrainee();
+  const updateTrainee = useUpdateManagerTrainee();
+  const isSaving =
+    createStaff.isPending ||
+    updateStaff.isPending ||
+    createTrainee.isPending ||
+    updateTrainee.isPending;
 
   useEffect(() => {
     nameRef.current?.focus();
@@ -107,26 +116,28 @@ export default function AccountDialog({ target, mentors, onClose, onSaved }: Acc
     setFormError(null);
     if (hasErrors(found)) return;
 
-    setIsSaving(true);
     try {
       if (isStaff && isEdit) {
-        const saved = await updateManagerStaff(record!.id, {
+        const saved = await updateStaff.mutateAsync({
+          staffId: record!.id,
+          body: { name: name.trim(), email: email.trim(), role },
+        });
+        onSaved(`${name.trim()} was updated.`, saved);
+      } else if (isStaff) {
+        const saved = await createStaff.mutateAsync({
           name: name.trim(),
           email: email.trim(),
           role,
         });
-        onSaved(`${name.trim()} was updated.`, saved);
-      } else if (isStaff) {
-        const saved = await createManagerStaff({ name: name.trim(), email: email.trim(), role });
         onSaved(`${name.trim()} was added as a ${role}.`, saved);
       } else if (isEdit) {
-        const saved = await updateManagerTrainee(record!.id, {
-          name: name.trim(),
-          email: email.trim(),
+        const saved = await updateTrainee.mutateAsync({
+          traineeId: record!.id,
+          body: { name: name.trim(), email: email.trim() },
         });
         onSaved(`${name.trim()} was updated.`, saved);
       } else {
-        const saved = await createManagerTrainee({
+        const saved = await createTrainee.mutateAsync({
           name: name.trim(),
           email: email.trim(),
           mentorId: assignedMentorId || null,
@@ -137,7 +148,6 @@ export default function AccountDialog({ target, mentors, onClose, onSaved }: Acc
       const mapped = apiErrorFor(error);
       setErrors(mapped.fields);
       setFormError(mapped.form);
-      setIsSaving(false);
     }
   };
 
