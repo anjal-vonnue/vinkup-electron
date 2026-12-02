@@ -165,6 +165,8 @@ describe('DayOverviewPage: review status', () => {
     renderPage();
 
     expect(await screen.findByText('Completed')).toBeInTheDocument();
+    expect(getDayJournal).toHaveBeenCalledTimes(1);
+    expect(getDayIntegrity).toHaveBeenCalledTimes(1);
 
     act(() => {
       fake.source?.emit({
@@ -182,6 +184,11 @@ describe('DayOverviewPage: review status', () => {
 
     expect(await screen.findByText('Approved')).toBeInTheDocument();
     expect(screen.queryByText('Completed')).not.toBeInTheDocument();
+    await waitFor(() => expect(getDayTasks).toHaveBeenCalledTimes(2));
+    expect(getDayStatus).toHaveBeenCalledTimes(2);
+    // A review must not re-read the journal the trainee may be typing into.
+    expect(getDayJournal).toHaveBeenCalledTimes(1);
+    expect(getDayIntegrity).toHaveBeenCalledTimes(1);
   });
 
   it('opens the feedback modal when the Rework tag is clicked', async () => {

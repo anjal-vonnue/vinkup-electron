@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { DesktopAuthState } from '@itp/types';
+import { queryClient } from '../../lib/queryClient';
+import { queryKeys } from '../../lib/queryKeys';
 import { AuthProvider } from '../AuthProvider';
 import { useAuth } from '../Useauth';
 
@@ -63,6 +65,7 @@ beforeEach(() => {
   listeners.clear();
   desktopState = { status: 'unauthenticated', user: null, error: null, persistent: false };
   vi.clearAllMocks();
+  queryClient.clear();
   Object.defineProperty(window, 'desktop', {
     configurable: true,
     value: { auth: desktopAuth },
@@ -127,6 +130,36 @@ describe('AuthProvider inside Electron', () => {
 
     expect(desktopAuth.login).toHaveBeenCalledTimes(1);
     expect(window.location.href).not.toContain('/api/auth/google');
+  });
+
+  it('clears cached server state when main switches accounts', async () => {
+    desktopState = {
+      status: 'authenticated',
+      user: trainee,
+      error: null,
+      persistent: true,
+    };
+
+    render(
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>
+    );
+    await waitFor(() => expect(screen.getByTestId('status').textContent).toBe('authenticated'));
+
+    queryClient.setQueryData(queryKeys.dashboard.overview(), { seeded: true });
+
+    act(() =>
+      emit({
+        status: 'authenticated',
+        user: { ...trainee, id: 'u2', email: 'other@vonnue.com' },
+        error: null,
+        persistent: true,
+      })
+    );
+
+    expect(screen.getByTestId('email').textContent).toBe('other@vonnue.com');
+    expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
   });
 
   it('asks main to revoke the session and clears the UI', async () => {
