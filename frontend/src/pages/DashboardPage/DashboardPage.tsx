@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import type { DaySummary, UnreadTaskComment } from '@itp/types';
@@ -40,8 +40,6 @@ export default function DashboardPage() {
   const reworkQuery = useReworkTasks();
   const unreadQuery = useUnreadTaskComments();
   const dashboard = dashboardQuery.data;
-  const reworkTasks = reworkQuery.data ?? [];
-  const unreadComments = unreadQuery.data ?? [];
 
   const [feedbackNotification, setFeedbackNotification] = useState<DashboardNotification | null>(
     null
@@ -50,7 +48,6 @@ export default function DashboardPage() {
   // The tab the trainee picked. Null means "follow the next day's course", which is
   // how the page opens. Review refreshes never change it, so the open tab stays put.
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
-  const [initialDaysSettled, setInitialDaysSettled] = useState(false);
 
   const initialCourseId = dashboard?.nextDay?.courseId ?? DEFAULT_COURSE_ID;
   const activeCourseId = selectedCourseId ?? initialCourseId;
@@ -64,9 +61,7 @@ export default function DashboardPage() {
   // The page stays on its first loader until the opening course's schedule settles,
   // so the trainee never sees the shell without the day grid.
   const isInitialCourse = activeTrack.id === initialCourseId;
-  useEffect(() => {
-    if (isInitialCourse && !daysQuery.isPending) setInitialDaysSettled(true);
-  }, [isInitialCourse, daysQuery.isPending]);
+  const isInitialDaysLoading = Boolean(dashboard) && isInitialCourse && daysQuery.isPending;
 
   // A tab whose load failed is loaded again from here, not by the query: clicking the
   // tab that is already open doesn't change the key, so nothing would refetch it.
@@ -113,6 +108,8 @@ export default function DashboardPage() {
   };
 
   const notifications = useMemo(() => {
+    const reworkTasks = reworkQuery.data ?? [];
+    const unreadComments = unreadQuery.data ?? [];
     const reworkNotifications = reworkTasks.flatMap((task): DashboardNotification[] => {
       const review = task.latestReview;
       if (!review) return [];
@@ -151,12 +148,12 @@ export default function DashboardPage() {
     return [...reworkNotifications, ...commentNotifications].sort(
       (left, right) => new Date(right.reviewedAt).getTime() - new Date(left.reviewedAt).getTime()
     );
-  }, [reworkTasks, unreadComments]);
+  }, [reworkQuery.data, unreadQuery.data]);
 
   const isInitialLoading =
     dashboardQuery.isPending ||
     (dashboardQuery.isFetching && !dashboard) ||
-    (Boolean(dashboard) && !initialDaysSettled && daysQuery.isPending);
+    isInitialDaysLoading;
 
   if (isInitialLoading) {
     return (

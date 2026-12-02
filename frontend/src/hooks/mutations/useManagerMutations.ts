@@ -44,7 +44,7 @@ function invalidateAdminTrainees(queryClient: ReturnType<typeof useQueryClient>)
 export function useCreateManagerStaff() {
   const queryClient = useQueryClient();
   return useMutation<ManagerStaffMember, ApiError, CreateManagerStaffRequest>({
-    mutationFn: createManagerStaff,
+    mutationFn: (body) => createManagerStaff(body),
     onSuccess: (saved) => {
       updateList(queryClient, queryKeys.manager.staff(), saved);
       void queryClient.invalidateQueries({ queryKey: queryKeys.manager.staff() });
@@ -68,7 +68,7 @@ export function useUpdateManagerStaff() {
 export function useCreateManagerTrainee() {
   const queryClient = useQueryClient();
   return useMutation<ManagerTrainee, ApiError, CreateManagerTraineeRequest>({
-    mutationFn: createManagerTrainee,
+    mutationFn: (body) => createManagerTrainee(body),
     onSuccess: (saved) => {
       updateList(queryClient, queryKeys.manager.trainees(), saved);
       void queryClient.invalidateQueries({ queryKey: queryKeys.manager.trainees() });
