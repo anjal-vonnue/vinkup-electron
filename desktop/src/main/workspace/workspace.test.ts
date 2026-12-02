@@ -749,6 +749,7 @@ describe('WorkspaceManager', () => {
     await manager.open({ taskId, files: { 'index.js': 'console.log(1)' } });
     const first = await manager.openTerminal({ taskId, cols: 80, rows: 24 });
     const second = await manager.openTerminal({ taskId, cols: 80, rows: 24 });
+    // The shell sources the user's rc files before printing the first prompt.
     await vi.waitFor(() => expect(output.get(first.terminalId)?.join('')).toBeTruthy(), {
       timeout: 15_000,
     });
