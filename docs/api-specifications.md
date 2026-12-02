@@ -188,6 +188,7 @@ One rule, `ProgressService.isDayUnlocked()` (`progress-module/progress.service.t
 | GET    | `/api/admin/trainees/:traineeId/feedback`               | Mentor  | Every feedback-bearing review for an assigned trainee, newest first                        |
 | GET    | `/api/admin/trainees/:traineeId/checkpoints`            | Mentor  | Submitted checkpoint attempts for an assigned trainee, newest first                        |
 | GET    | `/api/admin/trainees/:traineeId/checkpoints/:attemptId` | Mentor  | One checkpoint result for an assigned trainee (read-only)                                  |
+| GET    | `/api/admin/checkpoint-results`                         | Mentor  | Submitted checkpoint results across all assigned trainees, newest first                    |
 | GET    | `/api/admin/leave-requests`                             | Mentor  | Leave requests from this mentor's assigned trainees                                        |
 | GET    | `/api/admin/leave-requests/:requestId`                  | Mentor  | One assigned-trainee leave request                                                         |
 | PATCH  | `/api/admin/leave-requests/:requestId/review`           | Mentor  | Approve or reject a pending assigned-trainee leave request                                 |
@@ -204,7 +205,7 @@ One rule, `ProgressService.isDayUnlocked()` (`progress-module/progress.service.t
 | GET    | `/api/manager/leave-requests/:requestId`                | Manager | Any leave request                                                                          |
 | PATCH  | `/api/manager/leave-requests/:requestId/review`         | Manager | Review pending requests; reject a Mentor approval; approve or re-reject a Mentor rejection |
 
-60 endpoints (including the legacy `PATCH /api/days/:dayId/status`). "Any" = any signed-in user (`requireAuth`); "Trainee" = `requireTrainee`; "Mentor" = `requireMentor` plus the assignment guard on trainee routes; "Manager" = `requireManager`.
+61 endpoints (including the legacy `PATCH /api/days/:dayId/status`). "Any" = any signed-in user (`requireAuth`); "Trainee" = `requireTrainee`; "Mentor" = `requireMentor` plus the assignment guard on trainee routes; "Manager" = `requireManager`.
 
 Task review rules, schema and UI are documented in [task-review-workflow.md](./task-review-workflow.md). The leave request workflow and its role permissions are documented in [roles-and-assignments.md](./roles-and-assignments.md#7-leave-request-workflow) and [database.md](./database.md).
 
@@ -1368,6 +1369,13 @@ from `req.user.id`; no mentor id is accepted from the client. Trainees and manag
 - **Business rules:** the attempt is looked up by `traineeId`, `attemptId` and `status = 'SUBMITTED'`. An attempt that belongs to another trainee, or is still in progress, returns 404 even when the `traineeId` itself is assigned to this mentor.
 - **Response 200** (`AdminTraineeCheckpointAttemptDetail`): the same shape as a manager's submission detail — summary fields plus `checkpointId`, `checkpointTitle`, `checkpointTotalMarks`, `feedback`, `gradedByName`, `questions`, `answers` and `events`. Answers include the selected option, text, uploaded file name (never the file bytes) or practical workspace files, plus `awardedMarks` and per-question `feedback`.
 - **Errors:** 400 (bad UUID); 401; 403 `"This trainee is not assigned to you."`; 404 `"Trainee not found."` / `"Attempt not found."`.
+
+### GET /api/admin/checkpoint-results
+
+- **Auth:** mentor.
+- **Business rules:** backs the **Checkpoint results** entry in the mentor header, so every assigned trainee's results appear in one table instead of opening each trainee page. The response is scoped by the stored `trainee.mentor_id` relationship, not by a request parameter; it follows reassignments automatically. Only `SUBMITTED` attempts are returned, and the route is read-only.
+- **Response 200** (`AdminMentorCheckpointResults`, an array of `AdminTraineeCheckpointAttempt`): identical row shape to the per-trainee list, newest submission first. `traineeId`, `traineeName` and `traineeEmail` identify the owner of each result; `checkpointId`, `checkpointTitle`, `checkpointTotalMarks` and `checkpointPassingMarks` identify the checkpoint.
+- **Errors:** 401; 403 (not an active mentor).
 
 ---
 
