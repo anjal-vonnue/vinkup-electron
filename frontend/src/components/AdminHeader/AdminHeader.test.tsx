@@ -43,6 +43,10 @@ describe('AdminHeader', () => {
     renderHeader();
 
     expect(screen.getByRole('link', { name: 'My trainees' })).toHaveAttribute('href', '/admin');
+    expect(screen.getByRole('link', { name: 'Checkpoint results' })).toHaveAttribute(
+      'href',
+      '/admin/checkpoint-results'
+    );
 
     expect(screen.queryByRole('link', { name: 'Home' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Typing Test' })).not.toBeInTheDocument();

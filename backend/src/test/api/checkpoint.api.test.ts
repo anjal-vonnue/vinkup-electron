@@ -1,5 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type {
+  AdminMentorCheckpointResults,
   AdminTraineeCheckpointAttempt,
   AdminTraineeCheckpointAttemptDetail,
   CheckpointAttemptTime,
@@ -870,5 +871,69 @@ describe('mentor checkpoint results API', () => {
       403,
       'FORBIDDEN'
     );
+  });
+});
+
+describe('mentor checkpoint results header API', () => {
+  it('lists submitted results across assigned trainees and follows reassignment', async () => {
+    const mentor = await createAdmin('Header Mentor');
+    const otherMentor = await createAdmin('Other Header Mentor');
+    await assignTrainees(mentor, a, b);
+
+    const scheduled = await createScheduledCheckpoint({ traineeIds: [a.id, b.id] });
+    const aAttempt = await startAttempt(a, scheduled.id);
+    const bAttempt = await startAttempt(b, scheduled.id);
+    await api.post(`/api/checkpoints/attempts/${aAttempt.id}/submit`, {}, a.cookie);
+    await api.post(`/api/checkpoints/attempts/${bAttempt.id}/submit`, {}, b.cookie);
+
+    // A live attempt on another checkpoint is not a result yet.
+    const liveCheckpoint = await createScheduledCheckpoint({ title: 'Live checkpoint' });
+    const liveAttempt = await startAttempt(a, liveCheckpoint.id);
+
+    const res = await api.get('/api/admin/checkpoint-results', mentor.cookie);
+    expect(res.status).toBe(200);
+    const rows = body<AdminMentorCheckpointResults>(res);
+    expect(rows.map((row) => row.id).sort()).toEqual([aAttempt.id, bAttempt.id].sort());
+    expect(rows.some((row) => row.id === liveAttempt.id)).toBe(false);
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: aAttempt.id,
+          traineeId: a.id,
+          traineeName: a.name,
+          checkpointTitle: 'JavaScript checkpoint',
+          status: 'SUBMITTED',
+        }),
+        expect.objectContaining({
+          id: bAttempt.id,
+          traineeId: b.id,
+          traineeName: b.name,
+        }),
+      ])
+    );
+
+    // The scope is the stored mentor assignment, not a client parameter.
+    expect(
+      body<AdminMentorCheckpointResults>(
+        await api.get('/api/admin/checkpoint-results', otherMentor.cookie)
+      )
+    ).toEqual([]);
+
+    // Moving a trainee updates both mentors' header lists.
+    await assignTrainees(otherMentor, b);
+    expect(
+      body<AdminMentorCheckpointResults>(
+        await api.get('/api/admin/checkpoint-results', mentor.cookie)
+      ).map((row) => row.id)
+    ).toEqual([aAttempt.id]);
+    expect(
+      body<AdminMentorCheckpointResults>(
+        await api.get('/api/admin/checkpoint-results', otherMentor.cookie)
+      ).map((row) => row.id)
+    ).toEqual([bAttempt.id]);
+
+    // Managers and trainees cannot use the mentor header endpoint.
+    expectError(await api.get('/api/admin/checkpoint-results', manager.cookie), 403, 'FORBIDDEN');
+    expectError(await api.get('/api/admin/checkpoint-results', a.cookie), 403, 'FORBIDDEN');
   });
 });
