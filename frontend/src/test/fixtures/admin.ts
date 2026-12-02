@@ -342,6 +342,7 @@ export function buildAdminTraineeDetail(traineeId: string): AdminTraineeDetail |
         track: current.courseTitle,
         currentDay: current.dayNumber,
         totalDays: sameCourse.length,
+        mentor: { name: mockAdmin.name, email: mockAdmin.email },
       },
       total: { activeSeconds: totals.active, codingSeconds: totals.coding },
       typing: { latestWpm: t.latestWpm, latestAccuracy: t.latestAccuracy },

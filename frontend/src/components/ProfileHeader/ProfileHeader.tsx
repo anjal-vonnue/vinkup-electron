@@ -12,7 +12,7 @@ function splitEmail(email: string): [string, string | null] {
 }
 
 export default function ProfileHeader({ trainee }: ProfileHeaderProps) {
-  const { name, email, track, currentDay, totalDays } = trainee;
+  const { name, email, track, currentDay, totalDays, mentor } = trainee;
   const [emailUser, emailDomain] = splitEmail(email);
   const percent = totalDays > 0 ? Math.min(100, Math.round((currentDay / totalDays) * 100)) : 0;
 
@@ -34,6 +34,18 @@ export default function ProfileHeader({ trainee }: ProfileHeaderProps) {
               </>
             )}
           </p>
+
+          <div className={styles.mentor}>
+            <span className={styles.mentorLabel}>Assigned Mentor</span>
+            {mentor ? (
+              <p className={styles.mentorDetails}>
+                <span className={styles.mentorName}>{mentor.name}</span>
+                <span className={styles.mentorEmail}>{mentor.email}</span>
+              </p>
+            ) : (
+              <p className={styles.mentorEmpty}>Not assigned</p>
+            )}
+          </div>
         </div>
       </div>
 

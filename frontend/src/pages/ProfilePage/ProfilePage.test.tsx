@@ -77,6 +77,10 @@ describe('ProfilePage', () => {
       track: 'JavaScript',
       currentDay: 6,
       totalDays: 12,
+      mentor: {
+        name: 'Maya Menon',
+        email: 'maya.menon@vonnue.com',
+      },
     },
     total: {
       activeSeconds: 153000,
@@ -156,6 +160,8 @@ describe('ProfilePage', () => {
     expect(within(main).getByText('RS')).toBeInTheDocument();
     expect(within(main).getByText('JavaScript')).toBeInTheDocument();
     expect(within(main).getByText('Day 6 of 12')).toBeInTheDocument();
+    expect(within(main).getByText('Maya Menon')).toBeInTheDocument();
+    expect(within(main).getByText('maya.menon@vonnue.com')).toBeInTheDocument();
 
     expect(within(main).getByRole('progressbar', { name: 'JavaScript progress' })).toHaveAttribute(
       'aria-valuenow',

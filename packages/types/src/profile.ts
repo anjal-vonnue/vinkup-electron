@@ -12,6 +12,11 @@ export type ProfileData = {
     track: string;
     currentDay: number;
     totalDays: number;
+    /** The mentor currently responsible for this trainee, or null when unassigned. */
+    mentor: {
+      name: string;
+      email: string;
+    } | null;
   };
 
   total: {

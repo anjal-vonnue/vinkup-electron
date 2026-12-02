@@ -25,6 +25,10 @@ export function buildMockProfile(): ProfileData {
       track: 'JavaScript',
       currentDay: 6,
       totalDays: 12,
+      mentor: {
+        name: 'Mock Mentor',
+        email: 'mentor@vonnue.com',
+      },
     },
 
     total: {

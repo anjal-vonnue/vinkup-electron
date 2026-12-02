@@ -2,6 +2,8 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ProfileData } from '@itp/types';
 import { db } from './helpers/db';
 import {
+  assignTrainees,
+  createAdmin,
   DAY,
   freshTrainees,
   istDate,
@@ -40,6 +42,7 @@ describe('GET /api/profile', () => {
       track: 'HTML',
       currentDay: 1,
       totalDays: 2,
+      mentor: null,
     });
 
     expect(profile.total).toEqual({
@@ -50,6 +53,31 @@ describe('GET /api/profile', () => {
     expect(profile.typing).toEqual({
       latestWpm: null,
       latestAccuracy: null,
+    });
+  });
+
+  it('includes the assigned mentor name and email', async () => {
+    const mentor = await createAdmin('Mentor Maya');
+    await assignTrainees(mentor, a);
+
+    const profile = await getProfile(a);
+
+    expect(profile.trainee.mentor).toEqual({
+      name: mentor.name,
+      email: mentor.email,
+    });
+  });
+
+  it('shows the current mentor after a reassignment', async () => {
+    const first = await createAdmin('Mentor One');
+    const second = await createAdmin('Mentor Two');
+    await assignTrainees(first, a);
+
+    await assignTrainees(second, a);
+
+    expect((await getProfile(a)).trainee.mentor).toEqual({
+      name: second.name,
+      email: second.email,
     });
   });
 

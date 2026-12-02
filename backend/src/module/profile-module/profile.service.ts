@@ -39,6 +39,7 @@ export class ProfileService {
         track: day.course.title,
         currentDay: day.day_number,
         totalDays: day.course._count.days,
+        mentor: trainee.mentor,
       },
       total: {
         activeSeconds: totals._sum.active_seconds ?? 0,
