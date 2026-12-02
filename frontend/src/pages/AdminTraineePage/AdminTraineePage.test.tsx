@@ -5,6 +5,8 @@ import { MemoryRouter, Route, Routes, useNavigate } from 'react-router';
 import type {
   AdminFeedbackEntry,
   AdminFlagEvent,
+  AdminTraineeCheckpointAttempt,
+  AdminTraineeCheckpointAttemptDetail,
   AdminTraineeDetail,
   TaskReview,
 } from '@itp/types';
@@ -16,6 +18,8 @@ import {
   getAdminTaskCode,
   getAdminTaskReviews,
   getAdminTrainee,
+  getAdminTraineeCheckpointAttempt,
+  getAdminTraineeCheckpoints,
   getAdminTraineeFeedback,
 } from '../../api/admin';
 import { ApiError } from '../../api/errors';
@@ -48,6 +52,8 @@ vi.mock('../../api/admin', () => ({
   getAdminTaskCode: vi.fn(),
   getAdminTaskReviews: vi.fn(),
   getAdminTraineeFeedback: vi.fn(),
+  getAdminTraineeCheckpoints: vi.fn(),
+  getAdminTraineeCheckpointAttempt: vi.fn(),
   approveTask: vi.fn(),
   requestRework: vi.fn(),
 }));
@@ -71,6 +77,69 @@ const feedbackEntries: AdminFeedbackEntry[] = [
     reviewedAt: '2026-10-10T10:00:00.000Z',
   },
 ];
+
+const checkpointAttempts: AdminTraineeCheckpointAttempt[] = [
+  {
+    id: 'attempt-1',
+    traineeId,
+    traineeName: 'Rahul Sharma',
+    traineeEmail: 'rahul@example.com',
+    checkpointId: 'checkpoint-1',
+    checkpointTitle: 'JavaScript checkpoint',
+    checkpointTotalMarks: 10,
+    checkpointPassingMarks: 5,
+    attemptNumber: 1,
+    status: 'SUBMITTED',
+    startedAt: '2026-10-12T09:00:00.000Z',
+    deadlineAt: '2026-10-12T10:00:00.000Z',
+    submittedAt: '2026-10-12T09:45:00.000Z',
+    submissionReason: 'MANUAL',
+    totalScore: 8,
+    percentage: 80,
+    passed: true,
+    gradedAt: '2026-10-13T10:00:00.000Z',
+    resultVisible: true,
+  },
+];
+
+const checkpointAttemptDetail: AdminTraineeCheckpointAttemptDetail = {
+  ...checkpointAttempts[0],
+  checkpointTotalMarks: 10,
+  feedback: 'Good work.',
+  gradedByName: 'Mentor Alice',
+  questions: [
+    {
+      id: 'question-1',
+      orderIndex: 1,
+      title: 'Choose the clause',
+      promptMarkdown: 'Which clause sorts a result set?',
+      type: 'MULTIPLE_CHOICE',
+      marks: 5,
+      options: ['WHERE', 'ORDER BY', 'GROUP BY'],
+      correctOption: 'ORDER BY',
+      codeLanguage: null,
+      runtime: null,
+      runCommand: null,
+      setupSql: null,
+      starterFiles: null,
+    },
+  ],
+  answers: [
+    {
+      questionId: 'question-1',
+      answerText: null,
+      selectedOption: 'ORDER BY',
+      fileName: null,
+      fileMimeType: null,
+      fileSize: null,
+      files: null,
+      awardedMarks: 5,
+      feedback: null,
+      savedAt: '2026-10-12T09:30:00.000Z',
+    },
+  ],
+  events: [],
+};
 
 function Jump({ to }: { to: string }) {
   const navigate = useNavigate();
@@ -106,6 +175,8 @@ beforeEach(() => {
   vi.mocked(getAdminTrainee).mockResolvedValue(detail);
   vi.mocked(getAdminFlags).mockResolvedValue(flags);
   vi.mocked(getAdminTraineeFeedback).mockResolvedValue([]);
+  vi.mocked(getAdminTraineeCheckpoints).mockResolvedValue([]);
+  vi.mocked(getAdminTraineeCheckpointAttempt).mockResolvedValue(checkpointAttemptDetail);
   vi.mocked(getAdminTaskReviews).mockResolvedValue([]);
   vi.mocked(getAdminTaskCode).mockImplementation((id, taskId) => {
     const result = buildAdminTaskCode(id, taskId);
@@ -383,6 +454,45 @@ describe('AdminTraineePage', () => {
 
     expect(await screen.findByText('No review feedback yet')).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Feedbacks (0)' })).toBeInTheDocument();
+  });
+
+  it('lists checkpoint attempts with score and result, and opens a read-only result', async () => {
+    const user = userEvent.setup();
+    vi.mocked(getAdminTraineeCheckpoints).mockResolvedValue(checkpointAttempts);
+    renderPage();
+
+    await user.click(await screen.findByRole('tab', { name: 'Checkpoints (1)' }));
+
+    const panel = screen.getByRole('tabpanel');
+    expect(await within(panel).findByText('JavaScript checkpoint')).toBeInTheDocument();
+    expect(within(panel).getByText('8/10')).toBeInTheDocument();
+    expect(within(panel).getByText('80%')).toBeInTheDocument();
+    expect(within(panel).getByText('Pass')).toBeInTheDocument();
+    expect(getAdminTraineeCheckpoints).toHaveBeenCalledWith(traineeId);
+
+    await user.click(within(panel).getByRole('button', { name: 'View result' }));
+
+    expect(getAdminTraineeCheckpointAttempt).toHaveBeenCalledWith(traineeId, 'attempt-1');
+    const dialog = await screen.findByRole('dialog', { name: 'Checkpoint result' });
+    expect(await within(dialog).findByText('Good work.')).toBeInTheDocument();
+    expect(within(dialog).getByText('ORDER BY')).toBeInTheDocument();
+    expect(within(dialog).getByText('5 / 5 marks')).toBeInTheDocument();
+    // Read-only: no grading or publishing controls.
+    expect(
+      within(dialog).queryByRole('button', { name: /grade|publish/i })
+    ).not.toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Close result' }));
+    expect(screen.queryByRole('dialog', { name: 'Checkpoint result' })).not.toBeInTheDocument();
+  });
+
+  it('shows the empty state on the Checkpoints tab when nothing has been attempted', async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole('tab', { name: 'Checkpoints (0)' }));
+
+    expect(await screen.findByText('No checkpoint attempts yet')).toBeInTheDocument();
   });
 
   it('opens submitted code read-only, and offers no editing, running or saving', async () => {
