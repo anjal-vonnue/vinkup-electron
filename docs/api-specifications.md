@@ -944,7 +944,8 @@ The whole request is also capped by the 5 MB JSON body limit, which is reached l
     "email": "asha.k@vonnue.com",
     "track": "CSS",
     "currentDay": 1,
-    "totalDays": 5
+    "totalDays": 5,
+    "mentor": { "name": "Maya Menon", "email": "maya.menon@vonnue.com" }
   },
   "total": { "activeSeconds": 61200, "codingSeconds": 30400 },
   "typing": { "latestWpm": 52, "latestAccuracy": 96.4 },
@@ -994,6 +995,9 @@ The whole request is also capped by the 5 MB JSON body limit, which is reached l
   ]
 }
 ```
+
+- `trainee.mentor` is the trainee's currently assigned mentor, or `null` when they are unassigned.
+  The mentor's `name` and `email` are included so the profile can show who is responsible for them.
 
 ---
 
