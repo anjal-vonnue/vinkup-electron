@@ -29,6 +29,7 @@ import CertificateVerificationPage from './pages/CertificateVerificationPage/Cer
 const TaskPage = lazy(() => import('./pages/TaskPage'));
 const AdminTraineesPage = lazy(() => import('./pages/AdminTraineesPage'));
 const AdminTraineePage = lazy(() => import('./pages/AdminTraineePage'));
+const AdminCheckpointResultsPage = lazy(() => import('./pages/AdminCheckpointResultsPage'));
 const StaffLeaveRequestsPage = lazy(() => import('./pages/StaffLeaveRequestsPage'));
 const ManagerPage = lazy(() => import('./pages/ManagerPage'));
 const ManagerCheckpointsPage = lazy(() => import('./pages/ManagerCheckpointsPage'));
@@ -138,6 +139,15 @@ export default function App() {
                     </Suspense>
                   }
                 ></Route>
+
+                <Route
+                  path="/admin/checkpoint-results"
+                  element={
+                    <Suspense fallback={<LoaderOverlay fullPage />}>
+                      <AdminCheckpointResultsPage />
+                    </Suspense>
+                  }
+                />
 
                 <Route
                   path="/admin/leave-requests"

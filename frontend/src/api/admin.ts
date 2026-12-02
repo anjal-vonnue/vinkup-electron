@@ -4,6 +4,7 @@ import type {
   AdminFeedbackEntry,
   AdminFlagEvent,
   AdminTaskCode,
+  AdminMentorCheckpointResults,
   AdminTraineeCheckpointAttempt,
   AdminTraineeCheckpointAttemptDetail,
   AdminTraineeDetail,
@@ -104,6 +105,12 @@ export async function getAdminTraineeCheckpointAttempt(
   const res = await apiClient.get<AdminTraineeCheckpointAttemptDetail>(
     `/admin/trainees/${traineeId}/checkpoints/${attemptId}`
   );
+  return res.data;
+}
+
+/** GET /admin/checkpoint-results — submitted results across all assigned trainees. */
+export async function getAdminCheckpointResults(): Promise<AdminMentorCheckpointResults> {
+  const res = await apiClient.get<AdminMentorCheckpointResults>('/admin/checkpoint-results');
   return res.data;
 }
 

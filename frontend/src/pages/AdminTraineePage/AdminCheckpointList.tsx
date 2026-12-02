@@ -12,8 +12,11 @@ import WorkspaceFilesViewer from '../CheckpointsPage/WorkspaceFilesViewer';
 import styles from './AdminCheckpointList.module.css';
 
 type AdminCheckpointListProps = {
-  traineeId: string;
+  /** Set when every row belongs to this trainee; omitted for the all-trainees view. */
+  traineeId?: string;
   attempts: AdminTraineeCheckpointAttempt[];
+  /** Show which trainee each result belongs to (the all-trainees header view). */
+  showTrainee?: boolean;
 };
 
 function reasonLabel(reason: string | null): string {
@@ -47,12 +50,20 @@ function scoreLabel(attempt: AdminTraineeCheckpointAttempt): string {
   return `${attempt.totalScore}/${attempt.checkpointTotalMarks}`;
 }
 
-export default function AdminCheckpointList({ traineeId, attempts }: AdminCheckpointListProps) {
+export default function AdminCheckpointList({
+  traineeId,
+  attempts,
+  showTrainee = false,
+}: AdminCheckpointListProps) {
   const [selectedAttemptId, setSelectedAttemptId] = useState<string | null>(null);
   const [detail, setDetail] = useState<AdminTraineeCheckpointAttemptDetail | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+
+  const selectedAttempt = attempts.find((attempt) => attempt.id === selectedAttemptId);
+  // The all-trainees view knows the owner only from the row the mentor clicked.
+  const selectedTraineeId = selectedAttempt?.traineeId ?? traineeId;
 
   function openAttempt(attemptId: string) {
     setSelectedAttemptId(attemptId);
@@ -71,9 +82,9 @@ export default function AdminCheckpointList({ traineeId, attempts }: AdminCheckp
   // Loaded here rather than in the page so the tab does not fetch every result
   // up front. Only the attempt the mentor opens is requested.
   useEffect(() => {
-    if (!selectedAttemptId) return;
+    if (!selectedAttemptId || !selectedTraineeId) return;
     let cancelled = false;
-    getAdminTraineeCheckpointAttempt(traineeId, selectedAttemptId)
+    getAdminTraineeCheckpointAttempt(selectedTraineeId, selectedAttemptId)
       .then((result) => {
         if (!cancelled) setDetail(result);
       })
@@ -88,31 +99,34 @@ export default function AdminCheckpointList({ traineeId, attempts }: AdminCheckp
     return () => {
       cancelled = true;
     };
-  }, [traineeId, selectedAttemptId, reloadKey]);
+  }, [selectedTraineeId, selectedAttemptId, reloadKey]);
 
   if (attempts.length === 0) {
     return (
       <div className={styles.empty}>
         <ClipboardList size={26} aria-hidden="true" />
-        <h3>No checkpoint attempts yet</h3>
+        <h3>{showTrainee ? 'No checkpoint results yet' : 'No checkpoint attempts yet'}</h3>
         <p>
-          Submitted attempts and their results appear here once this trainee submits a checkpoint.
+          {showTrainee
+            ? 'Submitted results for your assigned trainees appear here.'
+            : 'Submitted attempts and their results appear here once this trainee submits a checkpoint.'}
         </p>
       </div>
     );
   }
-
-  const selectedAttempt = attempts.find((attempt) => attempt.id === selectedAttemptId);
 
   return (
     <div>
       <div className={styles.tableWrap}>
         <table className={styles.table}>
           <caption className={styles.srOnly}>
-            Checkpoint attempts for this trainee, newest first
+            {showTrainee
+              ? 'Submitted checkpoint results for assigned trainees, newest first'
+              : 'Checkpoint attempts for this trainee, newest first'}
           </caption>
           <thead>
             <tr>
+              {showTrainee && <th scope="col">Trainee</th>}
               <th scope="col">Checkpoint</th>
               <th scope="col">Attempt</th>
               <th scope="col">Status</th>
@@ -125,6 +139,12 @@ export default function AdminCheckpointList({ traineeId, attempts }: AdminCheckp
           <tbody>
             {attempts.map((attempt) => (
               <tr key={attempt.id}>
+                {showTrainee && (
+                  <td>
+                    <span className={styles.traineeName}>{attempt.traineeName}</span>
+                    <small className={styles.subReason}>{attempt.traineeEmail}</small>
+                  </td>
+                )}
                 <td>
                   <span className={styles.checkpointTitle}>{attempt.checkpointTitle}</span>
                 </td>
@@ -203,6 +223,9 @@ export default function AdminCheckpointList({ traineeId, attempts }: AdminCheckp
               <div>
                 <h2>{detail?.checkpointTitle ?? selectedAttempt?.checkpointTitle ?? 'Result'}</h2>
                 <p>
+                  {showTrainee && (
+                    <>{detail?.traineeName ?? selectedAttempt?.traineeName ?? 'Trainee'} · </>
+                  )}
                   Attempt #{detail?.attemptNumber ?? selectedAttempt?.attemptNumber ?? '—'} ·{' '}
                   {reasonLabel(detail?.submissionReason ?? null)}
                 </p>

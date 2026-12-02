@@ -161,6 +161,7 @@ export default function StaffLeaveRequestsPage({ area }: StaffLeaveRequestsPageP
     ? MANAGER_NAV
     : [
         { to: '/admin', label: 'My trainees', end: true },
+        { to: '/admin/checkpoint-results', label: 'Checkpoint results', end: true },
         { to: '/admin/leave-requests', label: 'Leave requests', end: true },
         { to: '/admin/verify-certificate', label: 'Verify certificate', end: true },
       ];
