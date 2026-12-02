@@ -44,7 +44,9 @@ export const queryKeys = {
 
   dashboard: {
     all: ['dashboard'] as const,
-    overview: (): QueryKey => [...queryKeys.dashboard.all],
+    // Keep 'overview' in the key so a prefix match on it never refetches the
+    // sibling rework/unread queries by accident.
+    overview: (): QueryKey => [...queryKeys.dashboard.all, 'overview'],
     rework: (): QueryKey => [...queryKeys.dashboard.all, 'rework'],
     unreadComments: (): QueryKey => [...queryKeys.dashboard.all, 'unread-comments'],
   },
