@@ -91,6 +91,7 @@ export default function TaskWorkspace({ task }: TaskWorkspaceProps) {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [isLeaveConfirmOpen, setIsLeaveConfirmOpen] = useState(false);
+  const [isLeaving, setIsLeaving] = useState(false);
   const [reviewStatus, setReviewStatus] = useState<ReviewStatus | null>(task.reviewStatus ?? null);
   const [approvedSuggestion, setApprovedSuggestion] = useState<{
     adminName: string;
@@ -580,7 +581,7 @@ export default function TaskWorkspace({ task }: TaskWorkspaceProps) {
         <ConfirmDialog
           open={isRefreshConfirmOpen}
           title="Discard unsaved changes and reload files from the server?"
-          confirmLabel="Reload"
+          confirmLabel={isRefreshing ? 'Reloading…' : 'Reload'}
           isConfirming={isRefreshing}
           error={refreshError}
           onConfirm={() => void loadServerFiles()}
@@ -592,12 +593,17 @@ export default function TaskWorkspace({ task }: TaskWorkspaceProps) {
         <ConfirmDialog
           open={isLeaveConfirmOpen}
           title="Your latest changes aren't saved. Leave anyway?"
-          confirmLabel="Leave"
+          confirmLabel={isLeaving ? 'Leaving…' : 'Leave'}
+          isConfirming={isLeaving}
           tone="danger"
           onConfirm={() => {
-            setIsLeaveConfirmOpen(false);
-            exitWorkspace();
-            void navigate(`/days/${task.day.id}`);
+            setIsLeaving(true);
+            queueMicrotask(() => {
+              setIsLeaveConfirmOpen(false);
+              exitWorkspace();
+              void navigate(`/days/${task.day.id}`);
+              setIsLeaving(false);
+            });
           }}
           onCancel={() => setIsLeaveConfirmOpen(false)}
         >
