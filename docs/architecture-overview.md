@@ -121,14 +121,17 @@ A single-page React app built with Vite. Plain CSS modules. Monaco is the code e
 
 ### App shell
 
-`main.tsx` installs the mock adapter when `VITE_USE_MOCKS=true`, then renders the app inside `ToastProvider` and `BrowserRouter`. `App.tsx` wraps every route in three layers, outermost first:
+`main.tsx` installs the mock adapter when `VITE_USE_MOCKS=true`, then renders the app inside `ToastProvider` and `BrowserRouter`. `App.tsx` wraps every route in these layers, outermost first:
 
-| Layer                      | What it does                                                                                                                                    |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AuthProvider`             | Calls `GET /auth/me` on load; holds `loading`, `authenticated` or `unauthenticated`; registers the Axios 401 handler that signs the trainee out |
-| `FullscreenGate`           | For signed-in trainees (not mentors), blocks the app until the browser is in fullscreen ("Fullscreen required")                                 |
-| `ActivityProvider`         | For trainees only: counts active, coding and reading time and sends it to the API every 60 seconds and when the page is hidden                  |
+| Layer                    | What it does                                                                                                                                     |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `QueryClientProvider`    | Holds the single TanStack Query cache: 30s freshness, 5min garbage collection, one retry, no window-focus refetch, reconnect refetch             |
+| `AuthProvider`           | Calls `GET /auth/me` on load; holds `loading`, `authenticated` or `unauthenticated`; registers the Axios 401 handler; clears the query cache on logout or account switch |
+| `FullscreenGate`         | For signed-in trainees (not mentors), blocks the app until the browser is in fullscreen ("Fullscreen required")                                  |
+| `ActivityProvider`       | For trainees only: counts active, coding and reading time and sends it to the API every 60 seconds and when the page is hidden                   |
 | `WorkspaceSessionProvider` | Holds the active task id and an in-memory workspace snapshot so returning Home restores the open workspace                                      |
+
+Server data is read with the hooks in `src/hooks/queries/` and written with `src/hooks/mutations/`. Realtime events invalidate only the query keys they affect (`task.reviewed` refreshes the day's tasks/status, `flag.created` refreshes the flags list, and so on); logout, a 401 and an Electron account switch clear the whole cache. The task workspace, autosave, terminals and timers stay in component state.
 
 `ProtectedRoute` shows a loader while `/me` is pending and redirects to `/login` when signed out; `PublicOnlyRoute` keeps signed-in users off the login page. Inside it, `RoleRoute` splits the routes by role: each role has a home route and opening another role's route sends the user to their own home (`/` for trainees, `/admin` for mentors, `/manager` for managers). The task page is lazy-loaded, because Monaco and the runtimes are large.
 
