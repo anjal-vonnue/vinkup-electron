@@ -1,7 +1,9 @@
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render as rtlRender, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router';
+import { QueryClientProvider } from '@tanstack/react-query';
+import type { ReactElement } from 'react';
 import type {
   AdminFeedbackEntry,
   AdminFlagEvent,
@@ -29,6 +31,16 @@ import {
   mockAdmin,
   mockAdminTraineeIds,
 } from '../../test/fixtures/admin';
+import { createTestQueryClient } from '../../test/renderWithQueryClient';
+
+function render(ui: ReactElement) {
+  const queryClient = createTestQueryClient();
+  return rtlRender(ui, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    ),
+  });
+}
 
 vi.mock('../../context/Useauth', () => ({
   useAuth: () => ({
