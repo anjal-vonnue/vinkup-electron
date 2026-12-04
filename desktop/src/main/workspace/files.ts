@@ -27,7 +27,7 @@ function tempPathFor(target: string): string {
   return path.join(directory, `.${name}.${process.pid}.${Date.now()}.tmp`);
 }
 
-async function writeFileAtomic(target: string, content: string): Promise<void> {
+export async function writeFileAtomic(target: string, content: string): Promise<void> {
   await mkdir(path.dirname(target), { recursive: true });
   const temporary = tempPathFor(target);
   try {
