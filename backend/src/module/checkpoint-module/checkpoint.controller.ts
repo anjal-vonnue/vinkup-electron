@@ -1,5 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import type {
+  AdminTraineeCheckpointAttempt,
+  AdminTraineeCheckpointAttemptDetail,
   CheckpointAttemptTime,
   CheckpointGroup,
   CheckpointMarkdownPreview,
@@ -16,6 +18,7 @@ import type {
 } from '@itp/types';
 import type { AuthenticatedRequest } from '../../types/auth.types';
 import { CheckpointManagerService } from './checkpoint.manager.service';
+import { CheckpointMentorService } from './checkpoint.mentor.service';
 import { CheckpointTraineeService } from './checkpoint.trainee.service';
 import type {
   CreateCheckpointBody,
@@ -27,6 +30,7 @@ import type {
 } from './checkpoint.schema';
 
 const managerService = new CheckpointManagerService();
+const mentorService = new CheckpointMentorService();
 const traineeService = new CheckpointTraineeService();
 
 function traineeId(request: Request): string {
@@ -223,6 +227,50 @@ export class CheckpointManagerController {
   };
 }
 
+export class CheckpointMentorController {
+  /** Every submitted result for the signed-in mentor's currently assigned trainees. */
+  listMentorAttempts = async (
+    req: Request,
+    res: Response<AdminTraineeCheckpointAttempt[]>,
+    next: NextFunction
+  ) => {
+    try {
+      res.status(200).json(await mentorService.listMentorAttempts(managerId(req)));
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  listTraineeAttempts = async (
+    req: Request,
+    res: Response<AdminTraineeCheckpointAttempt[]>,
+    next: NextFunction
+  ) => {
+    try {
+      const { traineeId } = req.params as { traineeId: string };
+      res.status(200).json(await mentorService.listTraineeAttempts(traineeId));
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  getTraineeAttempt = async (
+    req: Request,
+    res: Response<AdminTraineeCheckpointAttemptDetail>,
+    next: NextFunction
+  ) => {
+    try {
+      const { traineeId, attemptId } = req.params as {
+        traineeId: string;
+        attemptId: string;
+      };
+      res.status(200).json(await mentorService.getTraineeAttempt(traineeId, attemptId));
+    } catch (error) {
+      next(error);
+    }
+  };
+}
+
 export class CheckpointTraineeController {
   list = async (req: Request, res: Response<TraineeCheckpointSummary[]>, next: NextFunction) => {
     try {
@@ -333,4 +381,5 @@ export class CheckpointTraineeController {
 }
 
 export const checkpointManagerController = new CheckpointManagerController();
+export const checkpointMentorController = new CheckpointMentorController();
 export const checkpointTraineeController = new CheckpointTraineeController();

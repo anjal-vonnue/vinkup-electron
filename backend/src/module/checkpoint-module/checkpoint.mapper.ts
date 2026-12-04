@@ -1,4 +1,5 @@
 import type {
+  AdminTraineeCheckpointAttempt,
   CheckpointAvailability,
   CheckpointQuestion,
   CheckpointQuestionRuntime,
@@ -23,6 +24,7 @@ import type {
   CheckpointDetailRow,
   CheckpointRepository,
   CheckpointSummaryRow,
+  TraineeAttemptSummaryRow,
 } from './checkpoint.repository';
 
 type TraineeListRow = Awaited<ReturnType<CheckpointRepository['listTraineeCheckpoints']>>[number];
@@ -446,6 +448,19 @@ export function toManagerAttemptSummary(
       resultsPublishedAt: checkpoint.results_published_at,
       gradedAt: row.graded_at,
     }),
+  };
+}
+
+/** Adds the checkpoint identity to an attempt row so the mentor tab can name it. */
+export function toAdminTraineeCheckpointAttempt(
+  row: TraineeAttemptSummaryRow
+): AdminTraineeCheckpointAttempt {
+  return {
+    ...toManagerAttemptSummary(row, row.checkpoint),
+    checkpointId: row.checkpoint.id,
+    checkpointTitle: row.checkpoint.title,
+    checkpointTotalMarks: row.checkpoint.total_marks,
+    checkpointPassingMarks: row.checkpoint.passing_marks,
   };
 }
 

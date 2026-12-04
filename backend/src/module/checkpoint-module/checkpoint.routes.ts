@@ -1,6 +1,12 @@
 import { Router } from 'express';
+import { requireAssignedTrainee } from '../../middleware/authMiddleware';
 import { validate } from '../../middleware/validate';
-import { checkpointManagerController, checkpointTraineeController } from './checkpoint.controller';
+import { traineeIdParamsSchema } from '../admin-module/admin.schema';
+import {
+  checkpointManagerController,
+  checkpointMentorController,
+  checkpointTraineeController,
+} from './checkpoint.controller';
 import {
   attemptIdParamsSchema,
   checkpointIdParamsSchema,
@@ -11,6 +17,7 @@ import {
   previewMarkdownSchema,
   questionParamsSchema,
   saveAnswerSchema,
+  traineeAttemptParamsSchema,
   updateCheckpointSchema,
   updateGroupSchema,
 } from './checkpoint.schema';
@@ -138,4 +145,28 @@ traineeCheckpointRoutes.post(
   '/:checkpointId/start',
   validate({ params: checkpointIdParamsSchema }),
   checkpointTraineeController.start
+);
+
+/**
+ * Mounted at /api/admin behind requireMentor (in admin.routes.ts). The trainee
+ * must currently be assigned to the signed-in mentor. Read-only: mentors can
+ * see results but cannot grade or publish them.
+ */
+export const adminCheckpointRoutes = Router();
+
+// The header view: every submitted result across the mentor's assigned trainees.
+adminCheckpointRoutes.get('/checkpoint-results', checkpointMentorController.listMentorAttempts);
+
+adminCheckpointRoutes.get(
+  '/trainees/:traineeId/checkpoints',
+  validate({ params: traineeIdParamsSchema }),
+  requireAssignedTrainee,
+  checkpointMentorController.listTraineeAttempts
+);
+
+adminCheckpointRoutes.get(
+  '/trainees/:traineeId/checkpoints/:attemptId',
+  validate({ params: traineeAttemptParamsSchema }),
+  requireAssignedTrainee,
+  checkpointMentorController.getTraineeAttempt
 );

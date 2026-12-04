@@ -138,71 +138,74 @@ One rule, `ProgressService.isDayUnlocked()` (`progress-module/progress.service.t
 
 ## Endpoint summary
 
-| Method | Path                                                   | Auth    | Purpose                                                                                    |
-| ------ | ------------------------------------------------------ | ------- | ------------------------------------------------------------------------------------------ |
-| GET    | `/api/health`                                          | No      | Liveness check                                                                             |
-| GET    | `/api/auth/google`                                     | No      | Start Google OAuth (redirect)                                                              |
-| GET    | `/api/auth/google/callback`                            | No      | OAuth callback; sets `auth_token` cookie and redirects                                     |
-| POST   | `/api/auth/logout`                                     | Any     | Clear the auth cookie                                                                      |
-| GET    | `/api/auth/me`                                         | Any     | Current user (trainee, mentor or manager) and role from the token                          |
-| GET    | `/api/events`                                          | Any     | Server-Sent Events stream of review and submission notifications                           |
-| GET    | `/api/dashboard`                                       | Trainee | Dashboard: next day, progress counts, time totals, typing summary, finished courses        |
-| GET    | `/api/courses/:courseId/days`                          | Trainee | Days of one course with this trainee's status                                              |
-| GET    | `/api/courses/:courseId/certificate`                   | Trainee | Certificate for a finished course                                                          |
-| GET    | `/api/days/:dayId`                                     | Trainee | Day lesson content (readable even when locked)                                             |
-| GET    | `/api/days/:dayId/status`                              | Trainee | Lock/completion state of a day                                                             |
-| PATCH  | `/api/days/:dayId/complete`                            | Trainee | Complete a day; returns status and next day id                                             |
-| PATCH  | `/api/days/:dayId/status`                              | Trainee | Legacy alias of complete; returns status only                                              |
-| GET    | `/api/days/:dayId/journal`                             | Trainee | Trainee's journal response for a day                                                       |
-| PUT    | `/api/days/:dayId/journal`                             | Trainee | Create/replace journal response                                                            |
-| GET    | `/api/days/:dayId/tasks`                               | Trainee | Task list of a day with per-trainee status                                                 |
-| GET    | `/api/days/:dayId/integrity`                           | Trainee | The day's integrity score (0–100) from its focus events                                    |
-| GET    | `/api/tasks/:taskId`                                   | Trainee | Task details                                                                               |
-| GET    | `/api/tasks/:taskId/code`                              | Trainee | Saved files, or starter files                                                              |
-| PUT    | `/api/tasks/:taskId/code`                              | Trainee | Replace the saved file set                                                                 |
-| POST   | `/api/tasks/:taskId/submit`                            | Trainee | Mark task completed and queue it for review                                                |
-| GET    | `/api/tasks/:taskId/review`                            | Trainee | Own review state and latest review feedback                                                |
-| GET    | `/api/tasks/:taskId/reviews`                           | Trainee | Own review history, newest first                                                           |
-| POST   | `/api/activity/time`                                   | Trainee | Add active/coding seconds to a day                                                         |
-| GET    | `/api/activity/time`                                   | Trainee | Per-day activity for the last N days                                                       |
-| POST   | `/api/activity/:taskId/events`                         | Trainee | Log an integrity flag event for a task                                                     |
-| POST   | `/api/typing-test/results`                             | Trainee | Save a typing test result                                                                  |
-| GET    | `/api/typing-test/results`                             | Trainee | All typing results, newest first                                                           |
-| GET    | `/api/profile`                                         | Trainee | Profile page data                                                                          |
-| GET    | `/api/journal`                                         | Trainee | Accessible journal entries, newest curriculum day first                                    |
-| GET    | `/api/leave-requests`                                  | Trainee | Own leave requests, newest first                                                           |
-| POST   | `/api/leave-requests`                                  | Trainee | Submit a leave request                                                                     |
-| GET    | `/api/leave-requests/:requestId`                       | Trainee | One of the signed-in trainee's own leave requests                                          |
-| GET    | `/api/admin/trainees`                                  | Mentor  | Only this mentor's assigned trainees, with progress, time, typing, flags and integrity     |
-| POST   | `/api/admin/trainees`                                  | Mentor  | Add a trainee, assigned to the creating mentor                                             |
-| GET    | `/api/admin/trainees/:traineeId`                       | Mentor  | One assigned trainee: profile, course progress, worked-on tasks, journal                   |
-| GET    | `/api/admin/trainees/:traineeId/flags`                 | Mentor  | An assigned trainee's flag events, newest first                                            |
-| GET    | `/api/admin/trainees/:traineeId/tasks/:taskId/code`    | Mentor  | An assigned trainee's saved files for a task (read-only)                                   |
-| GET    | `/api/admin/analytics`                                 | Mentor  | Team analytics for a period: progress, comparison, task status, typing, integrity          |
-| GET    | `/api/admin/slack-channel`                             | Mentor  | This mentor's configured Slack channel ID                                                  |
-| PUT    | `/api/admin/slack-channel`                             | Mentor  | Save or replace this mentor's Slack channel ID                                             |
-| DELETE | `/api/admin/slack-channel`                             | Mentor  | Clear this mentor's Slack channel ID                                                       |
-| POST   | `/api/admin/trainees/:traineeId/tasks/:taskId/approve` | Mentor  | Approve an assigned trainee's current submission                                           |
-| POST   | `/api/admin/trainees/:traineeId/tasks/:taskId/rework`  | Mentor  | Send an assigned trainee's submission back for rework                                      |
-| GET    | `/api/admin/trainees/:traineeId/tasks/:taskId/reviews` | Mentor  | Review history for an assigned trainee's task                                              |
-| GET    | `/api/admin/trainees/:traineeId/feedback`              | Mentor  | Every feedback-bearing review for an assigned trainee, newest first                        |
-| GET    | `/api/admin/leave-requests`                            | Mentor  | Leave requests from this mentor's assigned trainees                                        |
-| GET    | `/api/admin/leave-requests/:requestId`                 | Mentor  | One assigned-trainee leave request                                                         |
-| PATCH  | `/api/admin/leave-requests/:requestId/review`          | Mentor  | Approve or reject a pending assigned-trainee leave request                                 |
-| GET    | `/api/manager/staff`                                   | Manager | List mentors and managers with role, status and assignment counts                          |
-| POST   | `/api/manager/staff`                                   | Manager | Create a mentor or manager account                                                         |
-| PATCH  | `/api/manager/staff/:staffId`                          | Manager | Update a staff account's name, email or role                                               |
-| PATCH  | `/api/manager/staff/:staffId/status`                   | Manager | Activate or deactivate a staff account                                                     |
-| GET    | `/api/manager/trainees`                                | Manager | List every trainee with their current mentor                                               |
-| POST   | `/api/manager/trainees`                                | Manager | Create a trainee, optionally assigning an active mentor                                    |
-| PATCH  | `/api/manager/trainees/:traineeId`                     | Manager | Update a trainee's name or email                                                           |
-| PATCH  | `/api/manager/trainees/:traineeId/status`              | Manager | Activate or deactivate a trainee                                                           |
-| PATCH  | `/api/manager/trainees/:traineeId/mentor`              | Manager | Assign, reassign or unassign (`mentorId: null`) a trainee                                  |
-| GET    | `/api/manager/leave-requests`                          | Manager | Every leave request, with the trainee's assigned Mentor                                    |
-| GET    | `/api/manager/leave-requests/:requestId`               | Manager | Any leave request                                                                          |
-| PATCH  | `/api/manager/leave-requests/:requestId/review`        | Manager | Review pending requests; reject a Mentor approval; approve or re-reject a Mentor rejection |
+| Method | Path                                                    | Auth    | Purpose                                                                                    |
+| ------ | ------------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------ |
+| GET    | `/api/health`                                           | No      | Liveness check                                                                             |
+| GET    | `/api/auth/google`                                      | No      | Start Google OAuth (redirect)                                                              |
+| GET    | `/api/auth/google/callback`                             | No      | OAuth callback; sets `auth_token` cookie and redirects                                     |
+| POST   | `/api/auth/logout`                                      | Any     | Clear the auth cookie                                                                      |
+| GET    | `/api/auth/me`                                          | Any     | Current user (trainee, mentor or manager) and role from the token                          |
+| GET    | `/api/events`                                           | Any     | Server-Sent Events stream of review and submission notifications                           |
+| GET    | `/api/dashboard`                                        | Trainee | Dashboard: next day, progress counts, time totals, typing summary, finished courses        |
+| GET    | `/api/courses/:courseId/days`                           | Trainee | Days of one course with this trainee's status                                              |
+| GET    | `/api/courses/:courseId/certificate`                    | Trainee | Certificate for a finished course                                                          |
+| GET    | `/api/days/:dayId`                                      | Trainee | Day lesson content (readable even when locked)                                             |
+| GET    | `/api/days/:dayId/status`                               | Trainee | Lock/completion state of a day                                                             |
+| PATCH  | `/api/days/:dayId/complete`                             | Trainee | Complete a day; returns status and next day id                                             |
+| PATCH  | `/api/days/:dayId/status`                               | Trainee | Legacy alias of complete; returns status only                                              |
+| GET    | `/api/days/:dayId/journal`                              | Trainee | Trainee's journal response for a day                                                       |
+| PUT    | `/api/days/:dayId/journal`                              | Trainee | Create/replace journal response                                                            |
+| GET    | `/api/days/:dayId/tasks`                                | Trainee | Task list of a day with per-trainee status                                                 |
+| GET    | `/api/days/:dayId/integrity`                            | Trainee | The day's integrity score (0–100) from its focus events                                    |
+| GET    | `/api/tasks/:taskId`                                    | Trainee | Task details                                                                               |
+| GET    | `/api/tasks/:taskId/code`                               | Trainee | Saved files, or starter files                                                              |
+| PUT    | `/api/tasks/:taskId/code`                               | Trainee | Replace the saved file set                                                                 |
+| POST   | `/api/tasks/:taskId/submit`                             | Trainee | Mark task completed and queue it for review                                                |
+| GET    | `/api/tasks/:taskId/review`                             | Trainee | Own review state and latest review feedback                                                |
+| GET    | `/api/tasks/:taskId/reviews`                            | Trainee | Own review history, newest first                                                           |
+| POST   | `/api/activity/time`                                    | Trainee | Add active/coding seconds to a day                                                         |
+| GET    | `/api/activity/time`                                    | Trainee | Per-day activity for the last N days                                                       |
+| POST   | `/api/activity/:taskId/events`                          | Trainee | Log an integrity flag event for a task                                                     |
+| POST   | `/api/typing-test/results`                              | Trainee | Save a typing test result                                                                  |
+| GET    | `/api/typing-test/results`                              | Trainee | All typing results, newest first                                                           |
+| GET    | `/api/profile`                                          | Trainee | Profile page data                                                                          |
+| GET    | `/api/journal`                                          | Trainee | Accessible journal entries, newest curriculum day first                                    |
+| GET    | `/api/leave-requests`                                   | Trainee | Own leave requests, newest first                                                           |
+| POST   | `/api/leave-requests`                                   | Trainee | Submit a leave request                                                                     |
+| GET    | `/api/leave-requests/:requestId`                        | Trainee | One of the signed-in trainee's own leave requests                                          |
+| GET    | `/api/admin/trainees`                                   | Mentor  | Only this mentor's assigned trainees, with progress, time, typing, flags and integrity     |
+| POST   | `/api/admin/trainees`                                   | Mentor  | Add a trainee, assigned to the creating mentor                                             |
+| GET    | `/api/admin/trainees/:traineeId`                        | Mentor  | One assigned trainee: profile, course progress, worked-on tasks, journal                   |
+| GET    | `/api/admin/trainees/:traineeId/flags`                  | Mentor  | An assigned trainee's flag events, newest first                                            |
+| GET    | `/api/admin/trainees/:traineeId/tasks/:taskId/code`     | Mentor  | An assigned trainee's saved files for a task (read-only)                                   |
+| GET    | `/api/admin/analytics`                                  | Mentor  | Team analytics for a period: progress, comparison, task status, typing, integrity          |
+| GET    | `/api/admin/slack-channel`                              | Mentor  | This mentor's configured Slack channel ID                                                  |
+| PUT    | `/api/admin/slack-channel`                              | Mentor  | Save or replace this mentor's Slack channel ID                                             |
+| DELETE | `/api/admin/slack-channel`                              | Mentor  | Clear this mentor's Slack channel ID                                                       |
+| POST   | `/api/admin/trainees/:traineeId/tasks/:taskId/approve`  | Mentor  | Approve an assigned trainee's current submission                                           |
+| POST   | `/api/admin/trainees/:traineeId/tasks/:taskId/rework`   | Mentor  | Send an assigned trainee's submission back for rework                                      |
+| GET    | `/api/admin/trainees/:traineeId/tasks/:taskId/reviews`  | Mentor  | Review history for an assigned trainee's task                                              |
+| GET    | `/api/admin/trainees/:traineeId/feedback`               | Mentor  | Every feedback-bearing review for an assigned trainee, newest first                        |
+| GET    | `/api/admin/trainees/:traineeId/checkpoints`            | Mentor  | Submitted checkpoint attempts for an assigned trainee, newest first                        |
+| GET    | `/api/admin/trainees/:traineeId/checkpoints/:attemptId` | Mentor  | One checkpoint result for an assigned trainee (read-only)                                  |
+| GET    | `/api/admin/checkpoint-results`                         | Mentor  | Submitted checkpoint results across all assigned trainees, newest first                    |
+| GET    | `/api/admin/leave-requests`                             | Mentor  | Leave requests from this mentor's assigned trainees                                        |
+| GET    | `/api/admin/leave-requests/:requestId`                  | Mentor  | One assigned-trainee leave request                                                         |
+| PATCH  | `/api/admin/leave-requests/:requestId/review`           | Mentor  | Approve or reject a pending assigned-trainee leave request                                 |
+| GET    | `/api/manager/staff`                                    | Manager | List mentors and managers with role, status and assignment counts                          |
+| POST   | `/api/manager/staff`                                    | Manager | Create a mentor or manager account                                                         |
+| PATCH  | `/api/manager/staff/:staffId`                           | Manager | Update a staff account's name, email or role                                               |
+| PATCH  | `/api/manager/staff/:staffId/status`                    | Manager | Activate or deactivate a staff account                                                     |
+| GET    | `/api/manager/trainees`                                 | Manager | List every trainee with their current mentor                                               |
+| POST   | `/api/manager/trainees`                                 | Manager | Create a trainee, optionally assigning an active mentor                                    |
+| PATCH  | `/api/manager/trainees/:traineeId`                      | Manager | Update a trainee's name or email                                                           |
+| PATCH  | `/api/manager/trainees/:traineeId/status`               | Manager | Activate or deactivate a trainee                                                           |
+| PATCH  | `/api/manager/trainees/:traineeId/mentor`               | Manager | Assign, reassign or unassign (`mentorId: null`) a trainee                                  |
+| GET    | `/api/manager/leave-requests`                           | Manager | Every leave request, with the trainee's assigned Mentor                                    |
+| GET    | `/api/manager/leave-requests/:requestId`                | Manager | Any leave request                                                                          |
+| PATCH  | `/api/manager/leave-requests/:requestId/review`         | Manager | Review pending requests; reject a Mentor approval; approve or re-reject a Mentor rejection |
 
-58 endpoints (including the legacy `PATCH /api/days/:dayId/status`). "Any" = any signed-in user (`requireAuth`); "Trainee" = `requireTrainee`; "Mentor" = `requireMentor` plus the assignment guard on trainee routes; "Manager" = `requireManager`.
+61 endpoints (including the legacy `PATCH /api/days/:dayId/status`). "Any" = any signed-in user (`requireAuth`); "Trainee" = `requireTrainee`; "Mentor" = `requireMentor` plus the assignment guard on trainee routes; "Manager" = `requireManager`.
 
 Task review rules, schema and UI are documented in [task-review-workflow.md](./task-review-workflow.md). The leave request workflow and its role permissions are documented in [roles-and-assignments.md](./roles-and-assignments.md#7-leave-request-workflow) and [database.md](./database.md).
 
@@ -1322,6 +1325,57 @@ from `req.user.id`; no mentor id is accepted from the client. Trainees and manag
 ```
 
 - **Errors:** 400; 401; 403; 404 `"Trainee not found."`.
+
+### GET /api/admin/trainees/:traineeId/checkpoints
+
+- **Auth:** mentor.
+- **Business rules:** only the trainee's **current** assigned mentor may read these results (`requireAssignedTrainee`). The response is read-only; mentors cannot grade or publish checkpoint results. Only `SUBMITTED` attempts are returned: live, in-progress answers stay private, like the read-only task code view.
+- **Response 200** (`AdminTraineeCheckpointAttempt[]`): one row per **submitted** attempt by this trainee, newest start first. Attempts are always filtered by `traineeId`, so another trainee's attempt can never appear here.
+
+```json
+[
+  {
+    "id": "6b7c…",
+    "checkpointId": "1f3a…",
+    "checkpointTitle": "JavaScript checkpoint",
+    "checkpointTotalMarks": 10,
+    "checkpointPassingMarks": 5,
+    "traineeId": "8f2c1d4e-6a3b-4c1e-9f7a-2b5d8e0c1a33",
+    "traineeName": "Asha K",
+    "traineeEmail": "asha@vonnue.com",
+    "attemptNumber": 1,
+    "status": "SUBMITTED",
+    "startedAt": "2026-11-20T09:00:00.000Z",
+    "deadlineAt": "2026-11-20T10:00:00.000Z",
+    "submittedAt": "2026-11-20T09:45:00.000Z",
+    "submissionReason": "MANUAL",
+    "totalScore": 8,
+    "percentage": 80,
+    "passed": true,
+    "gradedAt": "2026-11-21T10:00:00.000Z",
+    "resultVisible": true
+  }
+]
+```
+
+`status` is always `SUBMITTED` for these rows; in-progress attempts are not exposed. `totalScore`, `percentage`, `passed` and `gradedAt` stay `null` until the attempt is graded. `resultVisible` says whether the trainee can see the score under the checkpoint's result-visibility setting; mentors always see the score.
+
+- **Errors:** 400 (bad UUID); 401; 403 `"This trainee is not assigned to you."`; 404 `"Trainee not found."`.
+
+### GET /api/admin/trainees/:traineeId/checkpoints/:attemptId
+
+- **Auth:** mentor.
+- **Path params:** `traineeId` (UUID), `attemptId` (UUID).
+- **Business rules:** the attempt is looked up by `traineeId`, `attemptId` and `status = 'SUBMITTED'`. An attempt that belongs to another trainee, or is still in progress, returns 404 even when the `traineeId` itself is assigned to this mentor.
+- **Response 200** (`AdminTraineeCheckpointAttemptDetail`): the same shape as a manager's submission detail — summary fields plus `checkpointId`, `checkpointTitle`, `checkpointTotalMarks`, `feedback`, `gradedByName`, `questions`, `answers` and `events`. Answers include the selected option, text, uploaded file name (never the file bytes) or practical workspace files, plus `awardedMarks` and per-question `feedback`.
+- **Errors:** 400 (bad UUID); 401; 403 `"This trainee is not assigned to you."`; 404 `"Trainee not found."` / `"Attempt not found."`.
+
+### GET /api/admin/checkpoint-results
+
+- **Auth:** mentor.
+- **Business rules:** backs the **Checkpoint results** entry in the mentor header, so every assigned trainee's results appear in one table instead of opening each trainee page. The response is scoped by the stored `trainee.mentor_id` relationship, not by a request parameter; it follows reassignments automatically. Only `SUBMITTED` attempts are returned, and the route is read-only.
+- **Response 200** (`AdminMentorCheckpointResults`, an array of `AdminTraineeCheckpointAttempt`): identical row shape to the per-trainee list, newest submission first. `traineeId`, `traineeName` and `traineeEmail` identify the owner of each result; `checkpointId`, `checkpointTitle`, `checkpointTotalMarks` and `checkpointPassingMarks` identify the checkpoint.
+- **Errors:** 401; 403 (not an active mentor).
 
 ---
 

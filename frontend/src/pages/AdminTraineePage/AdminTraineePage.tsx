@@ -5,6 +5,7 @@ import {
   getAdminFlags,
   getAdminTaskCode,
   getAdminTrainee,
+  getAdminTraineeCheckpoints,
   getAdminTraineeFeedback,
 } from '../../api/admin';
 import AdminHeader from '../../components/AdminHeader';
@@ -23,6 +24,7 @@ import StateMessage from '../../components/StateMessage';
 import StatsSummary from '../../components/StatsSummary';
 import PrintReport from '../../components/PrintReport';
 import PrintReportButton from '../../components/PrintReportButton';
+import AdminCheckpointList from './AdminCheckpointList';
 import { useAuth } from '../../context/Useauth';
 import { useRealtimeEvent, useRealtimeRefresh } from '../../context/useRealtime';
 import { usePrintMode } from '../../hooks/usePrintMode';
@@ -35,7 +37,7 @@ import { getTaskReviewState, type TaskReviewFilter } from '../../lib/taskReview'
 import { useAdminResource } from './hooks/useAdminResource';
 import styles from './AdminTraineePage.module.css';
 
-type TabId = 'tasks' | 'journal' | 'flags' | 'feedbacks';
+type TabId = 'tasks' | 'journal' | 'flags' | 'feedbacks' | 'checkpoints';
 
 export default function AdminTraineePage() {
   const { traineeId = '' } = useParams();
@@ -84,12 +86,17 @@ function TraineeDetail({
     () => (traineeId ? () => getAdminTraineeFeedback(traineeId) : null),
     [traineeId]
   );
+  const loadCheckpoints = useMemo(
+    () => (traineeId ? () => getAdminTraineeCheckpoints(traineeId) : null),
+    [traineeId]
+  );
 
   // The flags and feedback load beside the detail, so a failure there doesn't hide the rest of the page.
   const detail = useAdminResource(loadDetail);
   const flags = useAdminResource(loadFlags);
   const code = useAdminResource(loadCode);
   const feedback = useAdminResource(loadFeedback);
+  const checkpoints = useAdminResource(loadCheckpoints);
 
   // The trainee's latest work: a submission, a first save ("In progress") or an integrity flag.
   useRealtimeEvent((event) => {
@@ -117,6 +124,7 @@ function TraineeDetail({
     detail.refresh();
     flags.refresh();
     feedback.refresh();
+    checkpoints.refresh();
     if (selectedTaskId) code.refresh();
   });
 
@@ -277,6 +285,10 @@ function TraineeDetail({
       id: 'feedbacks',
       label: `Feedbacks (${feedback.data ? feedback.data.length : '…'})`,
     },
+    {
+      id: 'checkpoints',
+      label: `Checkpoints (${checkpoints.data ? checkpoints.data.length : '…'})`,
+    },
   ];
 
   return (
@@ -410,6 +422,26 @@ function TraineeDetail({
                   />
                 )}
                 {feedback.data && <AdminFeedbackList feedback={feedback.data} />}
+              </>
+            )}
+
+            {activeTab === 'checkpoints' && (
+              <>
+                {checkpoints.isLoading && (
+                  <div className={styles.state}>
+                    <LoaderOverlay label="Loading checkpoint results…" />
+                  </div>
+                )}
+                {checkpoints.error && (
+                  <ErrorState
+                    title="Unable to load checkpoint results"
+                    message={checkpoints.error.message}
+                    onRetry={checkpoints.retry}
+                  />
+                )}
+                {checkpoints.data && (
+                  <AdminCheckpointList traineeId={traineeId} attempts={checkpoints.data} />
+                )}
               </>
             )}
           </div>

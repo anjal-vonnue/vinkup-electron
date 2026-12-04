@@ -41,6 +41,21 @@ const attemptTraineeInclude = {
   graded_by: { select: { name: true } },
 } as const;
 
+/** A trainee-scoped attempt list also needs the checkpoint it belongs to. */
+const attemptWithCheckpointInclude = {
+  ...attemptTraineeInclude,
+  checkpoint: {
+    select: {
+      id: true,
+      title: true,
+      total_marks: true,
+      passing_marks: true,
+      result_visibility: true,
+      results_published_at: true,
+    },
+  },
+} as const;
+
 const attemptDetailInclude = {
   ...attemptTraineeInclude,
   checkpoint: {
@@ -62,6 +77,9 @@ export type CheckpointSummaryRow = Prisma.checkpointGetPayload<{ include: typeof
 export type CheckpointDetailRow = Prisma.checkpointGetPayload<{ include: typeof detailInclude }>;
 export type AttemptSummaryRow = Prisma.checkpoint_attemptGetPayload<{
   include: typeof attemptTraineeInclude;
+}>;
+export type TraineeAttemptSummaryRow = Prisma.checkpoint_attemptGetPayload<{
+  include: typeof attemptWithCheckpointInclude;
 }>;
 export type AttemptDetailRow = Prisma.checkpoint_attemptGetPayload<{
   include: typeof attemptDetailInclude;
@@ -761,6 +779,42 @@ export class CheckpointRepository {
   findAttemptDetail = (attemptId: string) =>
     prisma.checkpoint_attempt.findUnique({
       where: { id: attemptId },
+      include: attemptDetailInclude,
+    }) as Promise<AttemptDetailRow | null>;
+
+  // ---------- Mentor: results for one assigned trainee ----------
+
+  /**
+   * Only submitted attempts are results. Live, in-progress answers stay private,
+   * matching the read-only task code view, which never shows the working copy.
+   */
+  listAttemptsForTrainee = (traineeId: string) =>
+    prisma.checkpoint_attempt.findMany({
+      where: { trainee_id: traineeId, status: 'SUBMITTED' },
+      orderBy: [{ started_at: 'desc' }],
+      include: attemptWithCheckpointInclude,
+    }) as Promise<TraineeAttemptSummaryRow[]>;
+
+  /**
+   * Every submitted attempt by a trainee currently assigned to this mentor.
+   * The scope comes from the stored assignment, never from a request parameter,
+   * so a mentor cannot widen it to another mentor's trainees.
+   */
+  listAttemptsForMentor = (mentorId: string) =>
+    prisma.checkpoint_attempt.findMany({
+      where: { status: 'SUBMITTED', trainee: { mentor_id: mentorId } },
+      orderBy: [{ submitted_at: 'desc' }, { started_at: 'desc' }],
+      include: attemptWithCheckpointInclude,
+    }) as Promise<TraineeAttemptSummaryRow[]>;
+
+  /**
+   * The attempt is looked up by id *and* trainee *and* submitted state, so an
+   * assigned mentor cannot read another trainee's result or a live attempt by
+   * putting a different id in the URL.
+   */
+  findAttemptDetailForTrainee = (attemptId: string, traineeId: string) =>
+    prisma.checkpoint_attempt.findFirst({
+      where: { id: attemptId, trainee_id: traineeId, status: 'SUBMITTED' },
       include: attemptDetailInclude,
     }) as Promise<AttemptDetailRow | null>;
 
