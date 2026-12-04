@@ -1,5 +1,10 @@
 import { app } from 'electron';
 import path from 'node:path';
+import {
+  DEFAULT_CLEANUP_INTERVAL_MS,
+  DEFAULT_MAX_CACHE_BYTES,
+  DEFAULT_RETENTION_MS,
+} from './workspace/dependencyCache';
 import { isLoopbackHost, portFromUrl } from './resources/allowlist';
 
 export const APP_NAME = 'Vinkup';
@@ -85,6 +90,41 @@ export function getResourcesAllowlistUrl(): string | null {
     return trimmed === '' ? null : trimmed;
   }
   return `${getApiUrl().replace(/\/+$/, '')}/api/resources/allowlist`;
+}
+
+export type DependencyCacheConfig = {
+  retentionMs: number;
+  maxCacheBytes: number;
+  cleanupIntervalMs: number;
+};
+
+function positiveNumber(value: string | undefined, fallback: number): number {
+  if (value === undefined || value.trim() === '') return fallback;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+/**
+ * Persistent dependency cache policy. Override with
+ * VINKUP_DEPENDENCY_CACHE_RETENTION_MS (default 30 days),
+ * VINKUP_DEPENDENCY_CACHE_MAX_BYTES (default 5 GB) and
+ * VINKUP_DEPENDENCY_CACHE_CLEANUP_INTERVAL_MS (default 24 hours).
+ */
+export function getDependencyCacheConfig(): DependencyCacheConfig {
+  return {
+    retentionMs: positiveNumber(
+      process.env.VINKUP_DEPENDENCY_CACHE_RETENTION_MS,
+      DEFAULT_RETENTION_MS
+    ),
+    maxCacheBytes: positiveNumber(
+      process.env.VINKUP_DEPENDENCY_CACHE_MAX_BYTES,
+      DEFAULT_MAX_CACHE_BYTES
+    ),
+    cleanupIntervalMs: positiveNumber(
+      process.env.VINKUP_DEPENDENCY_CACHE_CLEANUP_INTERVAL_MS,
+      DEFAULT_CLEANUP_INTERVAL_MS
+    ),
+  };
 }
 
 /**

@@ -25,6 +25,7 @@ import {
   APP_NAME,
   DEV_RENDERER_URL,
   getApiUrl,
+  getDependencyCacheConfig,
   getLocalServicePortCandidates,
   getResourcesAllowlistUrl,
 } from './config';
@@ -42,6 +43,8 @@ import { BUNDLED_ALLOWLIST } from './resources/allowlist';
 import { loadResourcesAllowlist } from './resources/allowlist-source';
 import { ResourcesBrowser } from './resources/browser';
 import { LocalServicePorts } from './resources/localPorts';
+import { DependencyCacheManager } from './workspace/dependencyCache';
+import { DependencyCacheCleanupScheduler } from './workspace/dependencyCacheCleanup';
 import { registerWorkspaceIpc } from './workspace/ipc';
 import { WorkspaceManager } from './workspace/manager';
 import {
@@ -72,6 +75,7 @@ let resourcesBrowser: ResourcesBrowser | null = null;
 const secondaryResourcesBrowsers = new Map<BrowserWindow, ResourcesBrowser>();
 let localServicePorts: LocalServicePorts | null = null;
 let workspaceManager: WorkspaceManager | null = null;
+let dependencyCacheCleanupScheduler: DependencyCacheCleanupScheduler | null = null;
 let activeResourcesAllowlist: ResourcesAllowlist = BUNDLED_ALLOWLIST;
 let loginPendingForOverlayTransition = false;
 
@@ -123,7 +127,19 @@ async function bootstrap(): Promise<void> {
   authManager = createDesktopAuthManager();
   authManager.onChange(broadcastAuthState);
   localServicePorts = createLocalServicePorts();
-  workspaceManager = createWorkspaceManager();
+  const cacheConfig = getDependencyCacheConfig();
+  const dependencyCache = new DependencyCacheManager({
+    cacheRoot: path.join(app.getPath('userData'), 'dependency-cache'),
+    retentionMs: cacheConfig.retentionMs,
+    maxCacheBytes: cacheConfig.maxCacheBytes,
+  });
+  workspaceManager = createWorkspaceManager(dependencyCache);
+  dependencyCacheCleanupScheduler = new DependencyCacheCleanupScheduler(
+    dependencyCache,
+    () => workspaceManager?.activeTaskIds() ?? new Set<string>(),
+    cacheConfig.cleanupIntervalMs
+  );
+  dependencyCacheCleanupScheduler.start();
   registerIpcHandlers();
 
   // Restore in the background so a slow/offline backend never blocks the
@@ -322,9 +338,10 @@ function sendToRenderer(channel: string, payload: unknown): void {
   mainWindow.webContents.send(channel, payload);
 }
 
-function createWorkspaceManager(): WorkspaceManager {
+function createWorkspaceManager(dependencyCache: DependencyCacheManager): WorkspaceManager {
   return new WorkspaceManager({
     baseDir: path.join(app.getPath('userData'), 'workspaces'),
+    dependencyCache,
     emitEvent: (event) => {
       sendToRenderer('workspace:event', event);
       // A dev server started in the task terminal is one more local port the
@@ -1104,6 +1121,7 @@ app.on('before-quit', (event) => {
   localServicePorts = null;
 
   const manager = workspaceManager;
+  const cleanupScheduler = dependencyCacheCleanupScheduler;
   const server = localServer;
   const displayServer = overlayServer;
   const restoreGnomeShortcuts =
@@ -1114,6 +1132,7 @@ app.on('before-quit', (event) => {
   void settleWithin(
     Promise.allSettled([
       manager ? manager.closeAll() : Promise.resolve(),
+      cleanupScheduler ? cleanupScheduler.stop() : Promise.resolve(),
       server ? server.close() : Promise.resolve(),
       displayServer ? displayServer.close() : Promise.resolve(),
       restoreGnomeShortcuts,
@@ -1122,6 +1141,7 @@ app.on('before-quit', (event) => {
   ).then(() => {
     localServer = null;
     overlayServer = null;
+    dependencyCacheCleanupScheduler = null;
     isQuitReady = true;
     app.quit();
   });

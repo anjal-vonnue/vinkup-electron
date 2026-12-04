@@ -72,6 +72,9 @@ flowchart TB
 | `VINKUP_API_URL` — production `https://vinkup-electron.onrender.com`, development `http://localhost:3000` | REST API target                                                                                                                                      |
 | `VINKUP_DESKTOP_PORT` — `43110`                                                                           | Fixed origin for the packaged app’s loopback renderer server (`http://127.0.0.1:43110`); development uses the Vite server on `http://localhost:5173` |
 | `VINKUP_RESOURCES_ALLOWLIST_URL` — `<api>/api/resources/allowlist`                                        | Override the resources allowlist URL; see [workspace](workspace.md#resources-browser-and-allowlist)                                                  |
+| `VINKUP_DEPENDENCY_CACHE_RETENTION_MS` — `2592000000` (30 days)                                           | Inactivity before an inactive dependency cache is removed; see [workspace](workspace.md#persistent-dependency-cache)                                 |
+| `VINKUP_DEPENDENCY_CACHE_MAX_BYTES` — `5368709120` (5 GiB)                                                | Size budget for dependency caches, enforced with LRU eviction during cleanup                                                                         |
+| `VINKUP_DEPENDENCY_CACHE_CLEANUP_INTERVAL_MS` — `86400000` (24 hours)                                     | Delay between dependency cache cleanup sweeps                                                                                                        |
 | `VINKUP_DISABLE_SCREEN_PROTECTION` — unset/blank or `true`/`false`                                        | Development-only override: trimmed, case-insensitive `true` disables protection; `false`, blank or unset keeps it enabled; other values fail startup |
 
 Desktop source layout:
@@ -79,7 +82,8 @@ Desktop source layout:
 ```text
 desktop/
 ├── src/main/                 Electron app lifecycle, IPC handlers, display windows,
-│   └── workspace/            workspace manager, files, PTY, processes, environment, PostgreSQL, preview
+│   └── workspace/            workspace manager, files, dependency cache, PTY, processes, environment,
+│                             PostgreSQL, preview
 ├── src/preload/index.ts      contextBridge: window.desktop, window.vinkupDisplay, window.displayAlert
 └── electron.vite.config.ts   main, preload and renderer build configuration
 ```

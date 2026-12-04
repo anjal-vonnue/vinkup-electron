@@ -336,9 +336,13 @@ samp {
 }
 
 html,
-body,
-#root {
+body {
   height: 100%;
+  scrollbar-gutter: stable;
+}
+
+#root {
+  min-height: 100%;
   scrollbar-gutter: stable;
 }
 
