@@ -73,7 +73,7 @@ export default function TaskWorkspace({ task }: TaskWorkspaceProps) {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const dashboardCommentId = searchParams.get('commentId');
-  const { exitWorkspace } = useWorkspaceSession();
+  const { exitWorkspace, registerSave } = useWorkspaceSession();
   const runner = useRunner();
   const toast = useToast();
 
@@ -204,6 +204,9 @@ export default function TaskWorkspace({ task }: TaskWorkspaceProps) {
 
   const { flush } = autosave;
   const { run: runnerRun } = runner;
+
+  // Lets logout (in the Header) save the last edits before the session ends.
+  useEffect(() => registerSave(flush), [registerSave, flush]);
 
   const handleRun = useCallback(() => {
     if (!state.visiblePanes.result) {

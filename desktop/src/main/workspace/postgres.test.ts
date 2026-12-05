@@ -6,6 +6,8 @@ import {
   baseUrlFor,
   databaseNameFor,
   databasePlanFor,
+  dropPracticeDatabases,
+  practiceDatabaseNames,
   requiresPostgres,
   resetPostgresDatabase,
   resolvePostgresEnvironment,
@@ -220,6 +222,54 @@ describe('resolvePostgresEnvironment', () => {
       expect(second.url).toBe(first.url);
       dropTestDatabases();
     });
+
+    // Uses this suite's own databases, never the real practice ones on the developer's machine.
+    it('dropPracticeDatabases removes the databases, and opening a task creates them again', async () => {
+      const path = process.env.PATH ?? '';
+      await resolvePostgresEnvironment(TEST_TASK_ID, path);
+
+      await expect(dropPracticeDatabases(path, [TEST_DATABASE, TEST_DATABASE_TEST])).resolves.toBe(
+        true
+      );
+
+      const remaining = execFileSync(
+        'psql',
+        [
+          maintenanceUrl(),
+          '-Atqc',
+          `select datname from pg_database where datname like 'vinkup_it_course%'`,
+        ],
+        { encoding: 'utf8', timeout: 5_000 }
+      );
+      expect(remaining.trim()).toBe('');
+
+      // The same code that creates them brings them back for the next task.
+      const again = await resolvePostgresEnvironment(TEST_TASK_ID, path);
+      expect(again.database).toBe(TEST_DATABASE);
+      dropTestDatabases();
+    });
+  });
+});
+
+describe('practice databases on logout', () => {
+  it('names the PostgreSQL and Prisma course databases and their test databases', () => {
+    expect(practiceDatabaseNames()).toEqual([
+      'support_tickets',
+      'support_tickets_test',
+      'vinkup_prisma',
+      'vinkup_prisma_test',
+    ]);
+  });
+
+  it('does nothing when PostgreSQL is not installed', async () => {
+    await expect(dropPracticeDatabases('/nonexistent')).resolves.toBe(false);
+  });
+
+  it('rejects an unsafe database name instead of building SQL with it', async () => {
+    if (!postgresAvailable()) return; // the name is only checked once the server answers
+    await expect(dropPracticeDatabases(process.env.PATH ?? '', ['bad"; DROP'])).rejects.toThrow(
+      /Invalid database name/
+    );
   });
 });
 

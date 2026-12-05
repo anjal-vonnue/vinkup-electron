@@ -39,14 +39,17 @@ import { GnomeShortcutProtection } from './gnomeShortcutProtection';
 import { startOverlayServer, type OverlayServer } from './overlayServer';
 import { getScreenProtectionDisabled } from './screenProtectionConfig';
 import { ScreenLockWatcher } from './screenLockWatcher';
+import { logoutAndClearLocalData } from './logoutCleanup';
 import { BUNDLED_ALLOWLIST } from './resources/allowlist';
 import { loadResourcesAllowlist } from './resources/allowlist-source';
-import { ResourcesBrowser } from './resources/browser';
+import { ResourcesBrowser, clearResourcesBrowsingData } from './resources/browser';
 import { LocalServicePorts } from './resources/localPorts';
 import { DependencyCacheManager } from './workspace/dependencyCache';
 import { DependencyCacheCleanupScheduler } from './workspace/dependencyCacheCleanup';
 import { registerWorkspaceIpc } from './workspace/ipc';
 import { WorkspaceManager } from './workspace/manager';
+import { resolveHostEnvironment } from './workspace/env';
+import { dropPracticeDatabases } from './workspace/postgres';
 import {
   assertTrustedSender as assertTrustedSenderForOrigin,
   isAllowedExternalUrl,
@@ -595,7 +598,25 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('auth:logout', async (event) => {
     assertTrustedSender(event);
-    await getAuthManager().logout();
+    // Shared computers: nothing of this person may reach whoever signs in next.
+    // Their code is already saved on the server (task_progress.files).
+    await logoutAndClearLocalData(
+      [
+        { name: 'close the Resources browsers', run: resetResourcesBrowsers },
+        {
+          name: 'delete the task workspaces',
+          run: () => workspaceManager?.deleteAll(),
+        },
+        {
+          name: 'reset the practice databases',
+          run: async () => {
+            await dropPracticeDatabases((await resolveHostEnvironment()).path);
+          },
+        },
+        { name: 'clear the Resources browser data', run: clearResourcesBrowsingData },
+      ],
+      () => getAuthManager().logout()
+    );
   });
 
   ipcMain.on('display-alert:choice', (event, choice: unknown) => {
@@ -888,6 +909,20 @@ function getSecondaryResourcesBrowser(event: IpcMainInvokeEvent): ResourcesBrows
 
 function closeSecondaryResourcesBrowsers(): void {
   for (const browser of secondaryResourcesBrowsers.values()) browser.close();
+}
+
+/**
+ * Logout: throws away every Resources browser (main window and second screens), so no open
+ * page or back/forward history is left. `close()` would only hide them. The main one is
+ * rebuilt empty right away; second-screen ones are rebuilt when next opened.
+ */
+function resetResourcesBrowsers(): void {
+  resourcesBrowser?.dispose();
+  resourcesBrowser =
+    mainWindow && !mainWindow.isDestroyed() ? createResourcesBrowser(mainWindow) : null;
+  for (const browser of secondaryResourcesBrowsers.values()) browser.dispose();
+  secondaryResourcesBrowsers.clear();
+  displayWindowManager?.setMainResourcesActive(false);
 }
 
 function getWorkspaceManager(): WorkspaceManager {

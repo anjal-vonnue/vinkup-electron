@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import {
   MAX_TERMINALS_PER_TASK,
@@ -440,6 +441,16 @@ export class WorkspaceManager {
     // Include closes already running: quitting must wait for those folders too.
     const ids = new Set([...this.sessions.keys(), ...this.closing.keys()]);
     await Promise.allSettled([...ids].map((taskId) => this.close(taskId)));
+  }
+
+  /**
+   * Logout: closes every workspace, then removes the whole workspaces folder. Unlike
+   * `closeAll`, nothing survives, not even the preserved task databases (`.vinkup/db`)
+   * of tasks closed earlier, so the next person to sign in starts clean.
+   */
+  async deleteAll(): Promise<void> {
+    await this.closeAll();
+    await rm(this.callbacks.baseDir, { recursive: true, force: true });
   }
 
   async install(taskIdValue: unknown): Promise<void> {
