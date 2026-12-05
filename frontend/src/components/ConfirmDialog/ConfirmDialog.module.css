@@ -60,7 +60,16 @@
   font-weight: 600;
 }
 
+.cancelButton:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .confirmButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   padding: 8px 14px;
   border-radius: 8px;
   background-color: var(--color-accent-purple);
@@ -69,11 +78,41 @@
   font-weight: 600;
 }
 
+.confirmButton:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .confirmButtonDanger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   padding: 8px 14px;
   border-radius: 8px;
   background-color: var(--color-status-error-icon);
   color: var(--color-text-on-accent);
   font-size: 14px;
   font-weight: 600;
+}
+
+.confirmButtonDanger:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.spinner {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 2px solid var(--color-accent-spinner-track);
+  border-top-color: var(--color-text-on-accent);
+  animation: confirm-dialog-spin 700ms linear infinite;
+}
+
+@keyframes confirm-dialog-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }

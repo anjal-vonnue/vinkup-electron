@@ -95,7 +95,15 @@ export default function SubmitTaskButton({
       <ConfirmDialog
         open={isOpen}
         title={reviewStatus === 'rework' ? 'Resubmit this task?' : 'Submit this task?'}
-        confirmLabel={reviewStatus === 'rework' ? 'Resubmit' : 'Submit'}
+        confirmLabel={
+          isSubmitting
+            ? reviewStatus === 'rework'
+              ? 'Resubmitting…'
+              : 'Submitting…'
+            : reviewStatus === 'rework'
+              ? 'Resubmit'
+              : 'Submit'
+        }
         cancelLabel="Keep working"
         isConfirming={isSubmitting}
         error={error}

@@ -30,8 +30,10 @@ export default function FilesPanel({ onRefresh }: FilesPanelProps) {
 
   const [creating, setCreating] = useState<Creating | null>(null);
   const [pendingDelete, setPendingDelete] = useState<TreeNode | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [pendingMove, setPendingMove] = useState<{ from: string; to: string } | null>(null);
+  const [isMoving, setIsMoving] = useState(false);
 
   const toastContext = useContext(ToastContext);
   const showToast = toastContext?.show ?? (() => {});
@@ -72,15 +74,19 @@ export default function FilesPanel({ onRefresh }: FilesPanelProps) {
   }
 
   function handleConfirmDelete() {
-    if (!pendingDelete) return;
+    if (!pendingDelete || isDeleting) return;
 
-    if (pendingDelete.type === 'folder') {
-      dispatch({ type: 'folderDeleted', path: pendingDelete.path });
-    } else {
-      dispatch({ type: 'fileDeleted', path: pendingDelete.path });
-    }
+    setIsDeleting(true);
+    queueMicrotask(() => {
+      if (pendingDelete.type === 'folder') {
+        dispatch({ type: 'folderDeleted', path: pendingDelete.path });
+      } else {
+        dispatch({ type: 'fileDeleted', path: pendingDelete.path });
+      }
 
-    setPendingDelete(null);
+      setPendingDelete(null);
+      setIsDeleting(false);
+    });
   }
 
   function handleMove(fromPath: string, targetFolder: string) {
@@ -97,9 +103,14 @@ export default function FilesPanel({ onRefresh }: FilesPanelProps) {
   }
 
   function handleConfirmMove() {
-    if (!pendingMove) return;
-    dispatch({ type: 'pathRelocated', from: pendingMove.from, to: pendingMove.to });
-    setPendingMove(null);
+    if (!pendingMove || isMoving) return;
+
+    setIsMoving(true);
+    queueMicrotask(() => {
+      dispatch({ type: 'pathRelocated', from: pendingMove.from, to: pendingMove.to });
+      setPendingMove(null);
+      setIsMoving(false);
+    });
   }
 
   const moveName = pendingMove ? pendingMove.from.slice(pendingMove.from.lastIndexOf('/') + 1) : '';
@@ -184,7 +195,8 @@ export default function FilesPanel({ onRefresh }: FilesPanelProps) {
       <ConfirmDialog
         open={pendingDelete !== null}
         title={deleteTitle}
-        confirmLabel="Delete"
+        confirmLabel={isDeleting ? 'Deleting…' : 'Delete'}
+        isConfirming={isDeleting}
         tone="danger"
         onConfirm={handleConfirmDelete}
         onCancel={() => setPendingDelete(null)}
@@ -195,7 +207,8 @@ export default function FilesPanel({ onRefresh }: FilesPanelProps) {
       <ConfirmDialog
         open={pendingMove !== null}
         title={`Move ${moveName} into ${moveDestination}?`}
-        confirmLabel="Move"
+        confirmLabel={isMoving ? 'Moving…' : 'Move'}
+        isConfirming={isMoving}
         onConfirm={handleConfirmMove}
         onCancel={() => setPendingMove(null)}
       >
