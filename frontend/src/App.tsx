@@ -1,4 +1,5 @@
 import { lazy, Suspense } from 'react';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { Routes, Route } from 'react-router';
 import { PublicOnlyRoute } from './routes/PublicOnlyRoute';
 import { ProtectedRoute } from './routes/ProtectedRoute';
@@ -6,6 +7,7 @@ import { AuthProvider } from './context/AuthProvider';
 import { ActivityProvider } from './context/ActivityProvider';
 import { WorkspaceSessionProvider } from './context/WorkspaceSessionContext';
 import { WorkspaceAwareHome } from './routes/WorkspaceAwareHome';
+import { queryClient } from './lib/queryClient';
 // import FullscreenGate from './components/FullscreenGate';
 import LoginPage from './pages/LoginPage/LoginPage';
 import ProfilePage from './pages/ProfilePage';
@@ -39,6 +41,13 @@ const CheckpointsPage = lazy(() => import('./pages/CheckpointsPage'));
 const CheckpointDetailPage = lazy(() => import('./pages/CheckpointsPage/CheckpointDetailPage'));
 const CheckpointAttemptPage = lazy(() => import('./pages/CheckpointsPage/CheckpointAttemptPage'));
 const CheckpointSummaryPage = lazy(() => import('./pages/CheckpointsPage/CheckpointSummaryPage'));
+const ReactQueryDevtools = import.meta.env.DEV
+  ? lazy(() =>
+      import('@tanstack/react-query-devtools').then((module) => ({
+        default: module.ReactQueryDevtools,
+      }))
+    )
+  : null;
 
 function ReferenceRoute() {
   const { dayId } = useParams();
@@ -52,152 +61,162 @@ function ReferenceRoute() {
 export default function App() {
   console.log(import.meta.env.PORT);
   return (
-    <AuthProvider>
-      {/* <FullscreenGate> */}
-      <ActivityProvider>
-        <WorkspaceSessionProvider>
-          <Routes>
-            <Route element={<ProtectedRoute />}>
-              <Route element={<RoleRoute role="trainee" />}>
-                <Route element={<CheckpointAttemptGate />}>
-                  <Route path="/profile" element={<ProfilePage />} />
-                  <Route path="/help" element={<HelpPage />}></Route>
+    <QueryClientProvider client={queryClient}>
+      <AuthProvider>
+        {/* <FullscreenGate> */}
+        <ActivityProvider>
+          <WorkspaceSessionProvider>
+            <Routes>
+              <Route element={<ProtectedRoute />}>
+                <Route element={<RoleRoute role="trainee" />}>
+                  <Route element={<CheckpointAttemptGate />}>
+                    <Route path="/profile" element={<ProfilePage />} />
+                    <Route path="/help" element={<HelpPage />}></Route>
+                    <Route
+                      path="/"
+                      element={
+                        <WorkspaceAwareHome>
+                          <DashboardPage />
+                        </WorkspaceAwareHome>
+                      }
+                    />
+                    <Route path="/typing-test" element={<TypingTestPage />} />
+                    <Route path="/journal" element={<JournalPage />} />
+                    <Route path="/resources" element={<ResourcesPage />} />
+                    <Route path="/leave-requests" element={<LeaveRequestsPage />} />
+                    <Route path="/certificates/:courseId" element={<CertificatePage />} />
+                    <Route
+                      path="/checkpoints"
+                      element={
+                        <Suspense fallback={<LoaderOverlay fullPage />}>
+                          <CheckpointsPage />
+                        </Suspense>
+                      }
+                    />
+                    <Route
+                      path="/checkpoints/attempts/:attemptId"
+                      element={
+                        <Suspense fallback={<LoaderOverlay fullPage />}>
+                          <CheckpointAttemptPage />
+                        </Suspense>
+                      }
+                    />
+                    <Route
+                      path="/checkpoints/attempts/:attemptId/summary"
+                      element={
+                        <Suspense fallback={<LoaderOverlay fullPage />}>
+                          <CheckpointSummaryPage />
+                        </Suspense>
+                      }
+                    />
+                    <Route
+                      path="/checkpoints/:checkpointId"
+                      element={
+                        <Suspense fallback={<LoaderOverlay fullPage />}>
+                          <CheckpointDetailPage />
+                        </Suspense>
+                      }
+                    />
+                    <Route
+                      path="/tasks/:taskId"
+                      element={
+                        <Suspense fallback={<TaskPageSkeleton />}>
+                          <TaskPage />
+                        </Suspense>
+                      }
+                    />
+                    <Route path="/days/:dayId" element={<DayOverviewPage />} />
+                    <Route path="/days/:dayId/references" element={<ReferenceRoute />} />
+                  </Route>
+                </Route>
+
+                <Route element={<RoleRoute role="mentor" />}>
                   <Route
-                    path="/"
-                    element={
-                      <WorkspaceAwareHome>
-                        <DashboardPage />
-                      </WorkspaceAwareHome>
-                    }
-                  />
-                  <Route path="/typing-test" element={<TypingTestPage />} />
-                  <Route path="/journal" element={<JournalPage />} />
-                  <Route path="/resources" element={<ResourcesPage />} />
-                  <Route path="/leave-requests" element={<LeaveRequestsPage />} />
-                  <Route path="/certificates/:courseId" element={<CertificatePage />} />
-                  <Route
-                    path="/checkpoints"
+                    path="/admin"
                     element={
                       <Suspense fallback={<LoaderOverlay fullPage />}>
-                        <CheckpointsPage />
+                        <AdminTraineesPage />
                       </Suspense>
                     }
-                  />
+                  ></Route>
+
                   <Route
-                    path="/checkpoints/attempts/:attemptId"
+                    path="/admin/trainees/:traineeId"
                     element={
                       <Suspense fallback={<LoaderOverlay fullPage />}>
-                        <CheckpointAttemptPage />
+                        <AdminTraineePage />
                       </Suspense>
                     }
-                  />
+                  ></Route>
+
                   <Route
-                    path="/checkpoints/attempts/:attemptId/summary"
+                    path="/admin/leave-requests"
                     element={
                       <Suspense fallback={<LoaderOverlay fullPage />}>
-                        <CheckpointSummaryPage />
+                        <StaffLeaveRequestsPage area="admin" />
                       </Suspense>
                     }
                   />
                   <Route
-                    path="/checkpoints/:checkpointId"
+                    path="/admin/verify-certificate"
+                    element={<CertificateVerificationPage />}
+                  />
+                </Route>
+
+                <Route element={<RoleRoute role="manager" />}>
+                  <Route
+                    path="/manager"
                     element={
                       <Suspense fallback={<LoaderOverlay fullPage />}>
-                        <CheckpointDetailPage />
+                        <ManagerPage />
                       </Suspense>
                     }
                   />
                   <Route
-                    path="/tasks/:taskId"
+                    path="/manager/checkpoints"
                     element={
-                      <Suspense fallback={<TaskPageSkeleton />}>
-                        <TaskPage />
+                      <Suspense fallback={<LoaderOverlay fullPage />}>
+                        <ManagerCheckpointsPage />
                       </Suspense>
                     }
                   />
-                  <Route path="/days/:dayId" element={<DayOverviewPage />} />
-                  <Route path="/days/:dayId/references" element={<ReferenceRoute />} />
+                  <Route
+                    path="/manager/checkpoints/:checkpointId/results"
+                    element={
+                      <Suspense fallback={<LoaderOverlay fullPage />}>
+                        <ManagerCheckpointResultsPage />
+                      </Suspense>
+                    }
+                  />
+                  <Route
+                    path="/manager/leave-requests"
+                    element={
+                      <Suspense fallback={<LoaderOverlay fullPage />}>
+                        <StaffLeaveRequestsPage area="manager" />
+                      </Suspense>
+                    }
+                  />
+                  <Route
+                    path="/manager/verify-certificate"
+                    element={<CertificateVerificationPage />}
+                  />
                 </Route>
               </Route>
-
-              <Route element={<RoleRoute role="mentor" />}>
-                <Route
-                  path="/admin"
-                  element={
-                    <Suspense fallback={<LoaderOverlay fullPage />}>
-                      <AdminTraineesPage />
-                    </Suspense>
-                  }
-                ></Route>
-
-                <Route
-                  path="/admin/trainees/:traineeId"
-                  element={
-                    <Suspense fallback={<LoaderOverlay fullPage />}>
-                      <AdminTraineePage />
-                    </Suspense>
-                  }
-                ></Route>
-
-                <Route
-                  path="/admin/leave-requests"
-                  element={
-                    <Suspense fallback={<LoaderOverlay fullPage />}>
-                      <StaffLeaveRequestsPage area="admin" />
-                    </Suspense>
-                  }
-                />
-                <Route path="/admin/verify-certificate" element={<CertificateVerificationPage />} />
+              <Route element={<PublicOnlyRoute />}>
+                <Route path="/login" element={<LoginPage />} />
               </Route>
-
-              <Route element={<RoleRoute role="manager" />}>
-                <Route
-                  path="/manager"
-                  element={
-                    <Suspense fallback={<LoaderOverlay fullPage />}>
-                      <ManagerPage />
-                    </Suspense>
-                  }
-                />
-                <Route
-                  path="/manager/checkpoints"
-                  element={
-                    <Suspense fallback={<LoaderOverlay fullPage />}>
-                      <ManagerCheckpointsPage />
-                    </Suspense>
-                  }
-                />
-                <Route
-                  path="/manager/checkpoints/:checkpointId/results"
-                  element={
-                    <Suspense fallback={<LoaderOverlay fullPage />}>
-                      <ManagerCheckpointResultsPage />
-                    </Suspense>
-                  }
-                />
-                <Route
-                  path="/manager/leave-requests"
-                  element={
-                    <Suspense fallback={<LoaderOverlay fullPage />}>
-                      <StaffLeaveRequestsPage area="manager" />
-                    </Suspense>
-                  }
-                />
-                <Route
-                  path="/manager/verify-certificate"
-                  element={<CertificateVerificationPage />}
-                />
-              </Route>
-            </Route>
-            <Route element={<PublicOnlyRoute />}>
-              <Route path="/login" element={<LoginPage />} />
-            </Route>
-            <Route path="/verify-certificate" element={<CertificateVerificationPage />} />
-            <Route path="*" element={<NotFoundPage />} />
-          </Routes>
-        </WorkspaceSessionProvider>
-      </ActivityProvider>
-      {/* </FullscreenGate> */}
-    </AuthProvider>
+              <Route path="/verify-certificate" element={<CertificateVerificationPage />} />
+              <Route path="*" element={<NotFoundPage />} />
+            </Routes>
+            {ReactQueryDevtools && (
+              <Suspense fallback={null}>
+                <ReactQueryDevtools initialIsOpen={false} buttonPosition="bottom-left" />
+              </Suspense>
+            )}
+          </WorkspaceSessionProvider>
+        </ActivityProvider>
+        {/* </FullscreenGate> */}
+      </AuthProvider>
+    </QueryClientProvider>
   );
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { ManagerStaffMember, ManagerTrainee } from '@itp/types';
 import { ChevronLeft, ChevronRight, Search, UserPlus, Users, X } from 'lucide-react';
 import AdminHeader from '../../components/AdminHeader';
@@ -7,13 +7,12 @@ import { ErrorState } from '../../components/Common/ErrorState';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import { useToast } from '../../components/Toast';
 import { useAuth } from '../../context/Useauth';
+import { useManagerStaff, useManagerTrainees } from '../../hooks/queries/useManagerQueries';
 import {
-  assignTraineeMentor,
-  getManagerStaff,
-  getManagerTrainees,
-  setManagerStaffActive,
-  setManagerTraineeActive,
-} from '../../api/manager';
+  useAssignTraineeMentor,
+  useSetManagerStaffActive,
+  useSetManagerTraineeActive,
+} from '../../hooks/mutations/useManagerMutations';
 import AccountDialog from './AccountDialog';
 import ManagerStaffTable from './ManagerStaffTable';
 import ManagerTraineeTable from './ManagerTraineeTable';
@@ -36,18 +35,6 @@ type PendingToggle = {
 type ActiveTab = 'staff' | 'trainees';
 
 const PAGE_SIZE = 5;
-
-function byName<T extends { name: string }>(items: T[]): T[] {
-  return [...items].sort((a, b) => a.name.localeCompare(b.name));
-}
-
-function upsert<T extends { id: string; name: string }>(items: T[], record: T): T[] {
-  const exists = items.some((item) => item.id === record.id);
-  const next = exists
-    ? items.map((item) => (item.id === record.id ? record : item))
-    : [...items, record];
-  return byName(next);
-}
 
 function HomeIcon() {
   return (
@@ -73,10 +60,17 @@ export default function ManagerPage() {
   const { user } = useAuth();
   const toast = useToast();
 
-  const [staff, setStaff] = useState<ManagerStaffMember[] | null>(null);
-  const [trainees, setTrainees] = useState<ManagerTrainee[] | null>(null);
-  const [error, setError] = useState<Error | null>(null);
-  const [attempt, setAttempt] = useState(0);
+  const staffQuery = useManagerStaff();
+  const traineesQuery = useManagerTrainees();
+  const setStaffActive = useSetManagerStaffActive();
+  const setTraineeActive = useSetManagerTraineeActive();
+  const assignMentor = useAssignTraineeMentor();
+
+  const staff = staffQuery.data ?? null;
+  const trainees = traineesQuery.data ?? null;
+  const error = staffQuery.error ?? traineesQuery.error;
+  const isPending = staffQuery.isPending || traineesQuery.isPending;
+  const [isRetrying, setIsRetrying] = useState(false);
 
   const [dialog, setDialog] = useState<DialogTarget | null>(null);
   const [pendingToggle, setPendingToggle] = useState<PendingToggle | null>(null);
@@ -90,46 +84,21 @@ export default function ManagerPage() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [currentPage, setCurrentPage] = useState(1);
 
-  useEffect(() => {
-    let isCancelled = false;
-
-    Promise.all([getManagerStaff(), getManagerTrainees()])
-      .then(([staffRows, traineeRows]) => {
-        if (isCancelled) return;
-        setStaff(byName(staffRows));
-        setTrainees(byName(traineeRows));
-        setError(null);
-      })
-      .catch((caught: unknown) => {
-        if (!isCancelled) {
-          setError(caught instanceof Error ? caught : new Error('Something went wrong.'));
-        }
-      });
-
-    return () => {
-      isCancelled = true;
-    };
-  }, [attempt]);
-
-  const handleRetry = () => {
-    setStaff(null);
-    setTrainees(null);
-    setError(null);
-    setAttempt((n) => n + 1);
+  const handleRetry = async () => {
+    setIsRetrying(true);
+    try {
+      await Promise.all([staffQuery.refetch(), traineesQuery.refetch()]);
+    } finally {
+      setIsRetrying(false);
+    }
   };
 
-  const handleSaved = useCallback(
-    (message: string, saved: ManagerStaffMember | ManagerTrainee) => {
-      if ('assignedTraineeCount' in saved) {
-        setStaff((current) => upsert(current ?? [], saved));
-      } else {
-        setTrainees((current) => upsert(current ?? [], saved));
-      }
-      setDialog(null);
-      toast.show({ message, variant: 'success' });
-    },
-    [toast]
-  );
+  const handleSaved = (message: string) => {
+    // The mutation already wrote the saved row to the query cache and revalidated
+    // the affected lists, so the dialog only has to close and confirm.
+    setDialog(null);
+    toast.show({ message, variant: 'success' });
+  };
 
   const handleToggle = async () => {
     if (!pendingToggle) return;
@@ -139,13 +108,15 @@ export default function ManagerPage() {
 
     try {
       if (pendingToggle.kind === 'staff') {
-        const updated = await setManagerStaffActive(pendingToggle.id, { isActive: nextActive });
-        setStaff((current) => upsert(current ?? [], updated));
-      } else {
-        const updated = await setManagerTraineeActive(pendingToggle.id, {
-          isActive: nextActive,
+        await setStaffActive.mutateAsync({
+          staffId: pendingToggle.id,
+          body: { isActive: nextActive },
         });
-        setTrainees((current) => upsert(current ?? [], updated));
+      } else {
+        await setTraineeActive.mutateAsync({
+          traineeId: pendingToggle.id,
+          body: { isActive: nextActive },
+        });
       }
       toast.show({
         message: `${pendingToggle.name} was ${nextActive ? 'activated' : 'deactivated'}.`,
@@ -162,8 +133,10 @@ export default function ManagerPage() {
   const handleAssign = async (trainee: ManagerTrainee, mentorId: string | null) => {
     setAssigningId(trainee.id);
     try {
-      const updated = await assignTraineeMentor(trainee.id, { mentorId });
-      setTrainees((current) => upsert(current ?? [], updated));
+      const updated = await assignMentor.mutateAsync({
+        traineeId: trainee.id,
+        body: { mentorId },
+      });
       toast.show({
         message: updated.mentor
           ? `${trainee.name} is now assigned to ${updated.mentor.name}.`
@@ -265,6 +238,22 @@ export default function ManagerPage() {
     return filteredTrainees.slice(start, start + PAGE_SIZE);
   }, [filteredTrainees, safeTraineePage]);
 
+  if (isPending || isRetrying) {
+    return (
+      <>
+        <AdminHeader
+          homePath="/manager"
+          badge="Manager view"
+          navItems={MANAGER_NAV}
+          navLabel="Manager navigation"
+        />
+        <main className={styles.page}>
+          <LoaderOverlay label="Loading accounts…" />
+        </main>
+      </>
+    );
+  }
+
   if (error) {
     return (
       <>
@@ -286,6 +275,7 @@ export default function ManagerPage() {
     );
   }
 
+  // Both queries settled without an error, so their data is present.
   if (!staff || !trainees) {
     return (
       <>

@@ -1,13 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
-import type {
-  DashboardResponse,
-  DaySummary,
-  ReworkTaskSummary,
-  UnreadTaskComment,
-} from '@itp/types';
-import { getDashboard, getReworkTasks, getUnreadTaskComments } from '../../api/dashboard';
-import { getCourseDays } from '../../api/courses';
+import { useQueryClient } from '@tanstack/react-query';
+import type { DaySummary, UnreadTaskComment } from '@itp/types';
 import { CURRICULUM_COURSES } from '../../constants/courses';
 import Header from '../../components/Header';
 import CurrentLessonCard from '../../components/CurrentLessonCard';
@@ -23,157 +17,99 @@ import GreetingBanner from '../../components/GreetingBanner';
 import { useAuth } from '../../context/Useauth';
 import { useRealtimeEvent, useRealtimeRefresh } from '../../context/useRealtime';
 import { useGreeting } from '../../hooks/useGreeting';
+import { useCourseDays } from '../../hooks/queries/useCourseQueries';
+import {
+  useDashboard,
+  useReworkTasks,
+  useUnreadTaskComments,
+} from '../../hooks/queries/useDashboardQueries';
+import { queryKeys } from '../../lib/queryKeys';
 import styles from './DashboardPage.module.css';
 import HelpButton from '../../components/HelpButton';
 
 const DEFAULT_COURSE_ID = 'html';
 
-function withoutKey<T>(record: Record<string, T>, key: string): Record<string, T> {
-  if (!(key in record)) return record;
-  const copy = { ...record };
-  delete copy[key];
-  return copy;
-}
-
 export default function DashboardPage() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { user } = useAuth();
   const { isVisible: isGreetingVisible } = useGreeting();
   const traineeFirstName = user?.name?.trim().split(/\s+/)[0] || null;
 
-  const [dashboard, setDashboard] = useState<DashboardResponse | null>(null);
-  const [reworkTasks, setReworkTasks] = useState<ReworkTaskSummary[]>([]);
-  const [unreadComments, setUnreadComments] = useState<UnreadTaskComment[]>([]);
+  const dashboardQuery = useDashboard();
+  const reworkQuery = useReworkTasks();
+  const unreadQuery = useUnreadTaskComments();
+  const dashboard = dashboardQuery.data;
+
   const [feedbackNotification, setFeedbackNotification] = useState<DashboardNotification | null>(
     null
   );
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<Error | null>(null);
-  const [activeCourseId, setActiveCourseId] = useState<string | null>(null);
 
-  // Days of each course, loaded the first time its tab is opened
-  const [daysByCourse, setDaysByCourse] = useState<Record<string, DaySummary[]>>({});
-  const [daysErrors, setDaysErrors] = useState<Record<string, Error>>({});
-  const requestedCourses = useRef(new Set<string>());
-  const [attempt, setAttempt] = useState(0);
+  // The tab the trainee picked. Null means "follow the next day's course", which is
+  // how the page opens. Review refreshes never change it, so the open tab stays put.
+  const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
+  const initialCourseId = dashboard?.nextDay?.courseId ?? DEFAULT_COURSE_ID;
+  const activeCourseId = selectedCourseId ?? initialCourseId;
+  const activeTrack =
+    CURRICULUM_COURSES.find((track) => track.id === activeCourseId) ?? CURRICULUM_COURSES[0];
 
-    void Promise.all([
-      getDashboard().then(async (data) => {
-        const courseId = data.nextDay?.courseId ?? DEFAULT_COURSE_ID;
-        // This effect owns the first request, so the effect below must not repeat it
-        requestedCourses.current.add(courseId);
-        let firstDays: DaySummary[] | null = null;
-        let firstDaysError: Error | null = null;
-        try {
-          firstDays = await getCourseDays(courseId);
-        } catch (err: unknown) {
-          firstDaysError = err instanceof Error ? err : new Error('Something went wrong');
-        }
-        return { data, courseId, firstDays, firstDaysError };
-      }),
-      getReworkTasks().catch(() => [] as ReworkTaskSummary[]),
-      getUnreadTaskComments().catch(() => [] as UnreadTaskComment[]),
-    ])
-      .then(([{ data, courseId, firstDays, firstDaysError }, rework, comments]) => {
-        if (cancelled) return;
-        if (firstDays) setDaysByCourse((prev) => ({ ...prev, [courseId]: firstDays }));
-        if (firstDaysError) setDaysErrors((prev) => ({ ...prev, [courseId]: firstDaysError }));
-        setDashboard(data);
-        setReworkTasks(rework);
-        setUnreadComments(comments);
-        setActiveCourseId(data.nextDay?.courseId ?? DEFAULT_COURSE_ID);
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        setError(err instanceof Error ? err : new Error('Something went wrong'));
-      })
-      .finally(() => {
-        if (!cancelled) setIsLoading(false);
-      });
+  const daysQuery = useCourseDays(activeTrack.id, { enabled: Boolean(dashboard) });
+  const activeDays = daysQuery.data;
+  const daysError = daysQuery.error;
 
-    return () => {
-      cancelled = true; // ignore the response if the page unmounts or retries
-    };
-  }, [attempt]);
+  // The page stays on its first loader until the opening course's schedule settles,
+  // so the trainee never sees the shell without the day grid.
+  const isInitialCourse = activeTrack.id === initialCourseId;
+  const isInitialDaysLoading = Boolean(dashboard) && isInitialCourse && daysQuery.isPending;
 
-  // Loads one course's days. A failed load is forgotten, so opening the tab again or
-  // pressing "Try again" asks the server again.
-  const loadCourseDays = useCallback((courseId: string) => {
-    requestedCourses.current.add(courseId);
-
-    getCourseDays(courseId)
-      .then((days) => {
-        setDaysByCourse((prev) => ({ ...prev, [courseId]: days }));
-        setDaysErrors((prev) => withoutKey(prev, courseId));
-      })
-      .catch((err: unknown) => {
-        requestedCourses.current.delete(courseId);
-        setDaysErrors((prev) => ({
-          ...prev,
-          [courseId]: err instanceof Error ? err : new Error('Something went wrong'),
-        }));
-      });
-  }, []);
-
-  useEffect(() => {
-    if (!activeCourseId || requestedCourses.current.has(activeCourseId)) return;
-    loadCourseDays(activeCourseId);
-  }, [activeCourseId, loadCourseDays]);
-
-  // Both run from a click, so setting state here is fine.
-  const handleRetryDays = (courseId: string) => {
-    setDaysErrors((prev) => withoutKey(prev, courseId));
-    loadCourseDays(courseId);
-  };
-
-  // A tab whose load failed is loaded again from here, not by the effect: clicking the tab
-  // that is already open doesn't change activeCourseId, so the effect wouldn't run.
+  // A tab whose load failed is loaded again from here, not by the query: clicking the
+  // tab that is already open doesn't change the key, so nothing would refetch it.
   const handleSelectCourse = (courseId: string) => {
-    setActiveCourseId(courseId);
-    if (daysErrors[courseId]) handleRetryDays(courseId);
+    setSelectedCourseId(courseId);
+    const state = queryClient.getQueryState(queryKeys.courses.days(courseId));
+    if (state?.status === 'error') {
+      void queryClient.refetchQueries({ queryKey: queryKeys.courses.days(courseId) });
+    }
   };
 
-  // Runs from a click, so setting state here is fine
+  const handleRetryDays = (courseId: string) => {
+    void queryClient.refetchQueries({ queryKey: queryKeys.courses.days(courseId) });
+  };
+
   const handleRetry = () => {
-    setIsLoading(true);
-    setError(null);
-    setAttempt((n) => n + 1);
+    void dashboardQuery.refetch();
   };
 
   /**
    * Re-reads what a review changes: notifications and the dashboard counts.
    * The course schedule is left alone, so the trainee keeps the tab they opened.
    */
-  const refreshReviewState = useCallback(async () => {
-    try {
-      const [data, rework, comments] = await Promise.all([
-        getDashboard(),
-        getReworkTasks().catch(() => [] as ReworkTaskSummary[]),
-        getUnreadTaskComments().catch(() => [] as UnreadTaskComment[]),
-      ]);
-      setDashboard(data);
-      setReworkTasks(rework);
-      setUnreadComments(comments);
-    } catch {
-      // Best effort: the next event, reconnect or page load catches up.
-    }
-  }, []);
+  const refreshReviewState = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.overview() });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.rework() });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.unreadComments() });
+  }, [queryClient]);
 
   // A mentor's decision changes the notification banner while this page stays open.
   useRealtimeEvent((event) => {
     if (event.type !== 'task.reviewed') return;
-    void refreshReviewState();
+    refreshReviewState();
   });
 
   // After a stream reconnect, catch a review that landed while the stream was down.
-  useRealtimeRefresh(() => {
-    void refreshReviewState();
-  });
+  useRealtimeRefresh(refreshReviewState);
+
+  const removeUnreadComment = (commentId: string) => {
+    queryClient.setQueryData<UnreadTaskComment[]>(
+      queryKeys.dashboard.unreadComments(),
+      (current) => current?.filter((comment) => comment.id !== commentId)
+    );
+  };
 
   const notifications = useMemo(() => {
+    const reworkTasks = reworkQuery.data ?? [];
+    const unreadComments = unreadQuery.data ?? [];
     const reworkNotifications = reworkTasks.flatMap((task): DashboardNotification[] => {
       const review = task.latestReview;
       if (!review) return [];
@@ -212,9 +148,14 @@ export default function DashboardPage() {
     return [...reworkNotifications, ...commentNotifications].sort(
       (left, right) => new Date(right.reviewedAt).getTime() - new Date(left.reviewedAt).getTime()
     );
-  }, [reworkTasks, unreadComments]);
+  }, [reworkQuery.data, unreadQuery.data]);
 
-  if (isLoading) {
+  const isInitialLoading =
+    dashboardQuery.isPending ||
+    (dashboardQuery.isFetching && !dashboard) ||
+    isInitialDaysLoading;
+
+  if (isInitialLoading) {
     return (
       <>
         <Header />
@@ -225,23 +166,20 @@ export default function DashboardPage() {
       </>
     );
   }
-  if (error) {
+
+  const dashboardError = dashboardQuery.error;
+  if (dashboardError && !dashboard) {
     return (
       <ErrorState
         fullPage
         title="Unable to load the dashboard"
-        message={error.message}
+        message={dashboardError.message}
         onRetry={handleRetry}
       />
     );
   }
 
   if (!dashboard) return null;
-
-  const activeTrack =
-    CURRICULUM_COURSES.find((t) => t.id === activeCourseId) ?? CURRICULUM_COURSES[0];
-  const activeDays = daysByCourse[activeTrack.id];
-  const daysError = daysErrors[activeTrack.id];
 
   const displayedDay = dashboard.nextDay;
   const displayedDayTrackLabel =
@@ -293,21 +231,13 @@ export default function DashboardPage() {
           <NotificationsBanner
             notifications={notifications}
             onOpenFeedback={(notification) => {
-              if (notification.type === 'comment') {
-                setUnreadComments((comments) =>
-                  comments.filter((comment) => comment.id !== notification.id)
-                );
-              }
+              if (notification.type === 'comment') removeUnreadComment(notification.id);
               setFeedbackNotification(notification);
             }}
             onOpenTask={(notification) => {
               const commentQuery =
                 notification.type === 'comment' ? `?commentId=${notification.id}` : '';
-              if (notification.type === 'comment') {
-                setUnreadComments((comments) =>
-                  comments.filter((comment) => comment.id !== notification.id)
-                );
-              }
+              if (notification.type === 'comment') removeUnreadComment(notification.id);
               void navigate(`/tasks/${notification.taskId}${commentQuery}`);
             }}
           />

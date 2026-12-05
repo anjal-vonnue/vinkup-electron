@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { getMe, logout, startGoogleLogin } from '../../api/auth';
 import { setUnauthorizedHandler } from '../../api/client';
+import { queryClient } from '../../lib/queryClient';
+import { queryKeys } from '../../lib/queryKeys';
 import { AuthProvider } from '../AuthProvider';
 import { useAuth } from '../Useauth';
 
@@ -49,6 +51,7 @@ const email = () => screen.getByTestId('email').textContent;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  queryClient.clear();
   window.sessionStorage.clear();
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
 });
@@ -143,6 +146,67 @@ describe('AuthProvider: login and logout', () => {
     await waitFor(() => expect(status()).toBe('unauthenticated'));
     expect(email()).toBe('none');
     expect(window.sessionStorage.getItem('itp:greeting-shown')).toBe('true');
+  });
+});
+
+describe('AuthProvider: cached server state', () => {
+  it('keeps cached data when the same account refreshes', async () => {
+    vi.mocked(getMe).mockResolvedValue(trainee);
+
+    renderProvider();
+    await waitFor(() => expect(status()).toBe('authenticated'));
+
+    queryClient.setQueryData(queryKeys.dashboard.overview(), { seeded: true });
+    fireEvent.click(screen.getByText('refresh'));
+
+    await waitFor(() => expect(getMe).toHaveBeenCalledTimes(2));
+    expect(queryClient.getQueryData(queryKeys.dashboard.overview())).toEqual({ seeded: true });
+  });
+
+  it('clears all cached data when a different account signs in', async () => {
+    const otherAccount = { ...trainee, id: 'u2', email: 'other@vonnue.com' };
+    vi.mocked(getMe).mockResolvedValueOnce(trainee).mockResolvedValueOnce(otherAccount);
+
+    renderProvider();
+    await waitFor(() => expect(status()).toBe('authenticated'));
+    queryClient.setQueryData(queryKeys.dashboard.overview(), { seeded: true });
+    queryClient.setQueryData(queryKeys.leave.mine(), [{ id: 'leave-1' }]);
+
+    fireEvent.click(screen.getByText('refresh'));
+
+    await waitFor(() => expect(email()).toBe(otherAccount.email));
+    expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
+  });
+
+  it('clears all cached data when logout finishes', async () => {
+    vi.mocked(getMe).mockResolvedValue(trainee);
+    vi.mocked(logout).mockResolvedValue();
+
+    renderProvider();
+    await waitFor(() => expect(status()).toBe('authenticated'));
+    queryClient.setQueryData(queryKeys.dashboard.overview(), { seeded: true });
+
+    fireEvent.click(screen.getByText('logout'));
+
+    await waitFor(() => expect(status()).toBe('unauthenticated'));
+    expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
+  });
+
+  it('clears all cached data when the API reports a 401', async () => {
+    vi.mocked(getMe).mockResolvedValue(trainee);
+
+    renderProvider();
+    await waitFor(() => expect(status()).toBe('authenticated'));
+    queryClient.setQueryData(queryKeys.dashboard.overview(), { seeded: true });
+
+    const handler = vi
+      .mocked(setUnauthorizedHandler)
+      .mock.calls.map(([registered]) => registered)
+      .find((registered) => registered !== null);
+
+    act(() => handler?.());
+
+    expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
   });
 });
 

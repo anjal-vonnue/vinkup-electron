@@ -1,12 +1,7 @@
 import { useCallback, useMemo, useState, useRef } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
+import { useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, UserX } from 'lucide-react';
-import {
-  getAdminFlags,
-  getAdminTaskCode,
-  getAdminTrainee,
-  getAdminTraineeFeedback,
-} from '../../api/admin';
 import AdminHeader from '../../components/AdminHeader';
 import AdminCodePanel from '../../components/AdminCodePanel';
 import AdminDayGrid from '../../components/AdminDayGrid';
@@ -32,7 +27,13 @@ import {
   type PrintReportOptions,
 } from '../../lib/printReport';
 import { getTaskReviewState, type TaskReviewFilter } from '../../lib/taskReview';
-import { useAdminResource } from './hooks/useAdminResource';
+import {
+  useAdminFeedback,
+  useAdminFlags,
+  useAdminTaskCode,
+  useAdminTrainee,
+} from '../../hooks/queries/useAdminQueries';
+import { queryKeys } from '../../lib/queryKeys';
 import styles from './AdminTraineePage.module.css';
 
 type TabId = 'tasks' | 'journal' | 'flags' | 'feedbacks';
@@ -69,55 +70,69 @@ function TraineeDetail({
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [isSavingPdf, setIsSavingPdf] = useState(false);
 
-  const loadDetail = useMemo(
-    () => (traineeId ? () => getAdminTrainee(traineeId) : null),
-    [traineeId]
-  );
-
-  const loadFlags = useMemo(() => (traineeId ? () => getAdminFlags(traineeId) : null), [traineeId]);
-
-  const loadCode = useMemo(
-    () => (traineeId && selectedTaskId ? () => getAdminTaskCode(traineeId, selectedTaskId) : null),
-    [traineeId, selectedTaskId]
-  );
-  const loadFeedback = useMemo(
-    () => (traineeId ? () => getAdminTraineeFeedback(traineeId) : null),
-    [traineeId]
-  );
+  const queryClient = useQueryClient();
 
   // The flags and feedback load beside the detail, so a failure there doesn't hide the rest of the page.
-  const detail = useAdminResource(loadDetail);
-  const flags = useAdminResource(loadFlags);
-  const code = useAdminResource(loadCode);
-  const feedback = useAdminResource(loadFeedback);
+  const detail = useAdminTrainee(traineeId);
+  const flags = useAdminFlags(traineeId);
+  const feedback = useAdminFeedback(traineeId);
+  const code = useAdminTaskCode(traineeId, selectedTaskId);
+
+  const invalidateDetail = useCallback(() => {
+    void queryClient.invalidateQueries({
+      queryKey: queryKeys.admin.trainee(traineeId),
+      exact: true,
+    });
+  }, [queryClient, traineeId]);
+
+  const invalidateFlags = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.admin.flags(traineeId), exact: true });
+  }, [queryClient, traineeId]);
+
+  const invalidateFeedback = useCallback(() => {
+    void queryClient.invalidateQueries({
+      queryKey: queryKeys.admin.feedback(traineeId),
+      exact: true,
+    });
+  }, [queryClient, traineeId]);
 
   // The trainee's latest work: a submission, a first save ("In progress") or an integrity flag.
   useRealtimeEvent((event) => {
     if (event.type === 'task.submitted' || event.type === 'task.started') {
       if (event.traineeId !== traineeId) return;
-      detail.refresh();
-      if (event.taskId === selectedTaskId) code.refresh();
+      invalidateDetail();
+      if (event.taskId === selectedTaskId) {
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.admin.taskCode(traineeId, event.taskId),
+          exact: true,
+        });
+      }
       return;
     }
 
     if (event.type === 'flag.created' && event.traineeId === traineeId) {
-      flags.refresh();
+      invalidateFlags();
       return;
     }
 
     // A manager moved this trainee here or away. Re-reading shows the data, or the
     // "not assigned to you" state when this mentor lost access.
     if (event.type === 'trainee.reassigned' && event.traineeId === traineeId) {
-      detail.refresh();
+      invalidateDetail();
     }
   });
 
   // After a stream reconnect, catch a change that landed while the stream was down.
   useRealtimeRefresh(() => {
-    detail.refresh();
-    flags.refresh();
-    feedback.refresh();
-    if (selectedTaskId) code.refresh();
+    invalidateDetail();
+    invalidateFlags();
+    invalidateFeedback();
+    if (selectedTaskId) {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.admin.taskCode(traineeId, selectedTaskId),
+        exact: true,
+      });
+    }
   });
 
   // Where the mentor was in the task list when they clicked "View code".
@@ -146,9 +161,9 @@ function TraineeDetail({
   // After Approve or Request rework: close the viewer, then quietly reload the list and feedback.
   const handleReviewSuccess = useCallback(() => {
     handleCloseCode();
-    detail.refresh();
-    feedback.refresh();
-  }, [handleCloseCode, detail, feedback]);
+    invalidateDetail();
+    invalidateFeedback();
+  }, [handleCloseCode, invalidateDetail, invalidateFeedback]);
 
   const { user } = useAuth();
   const traineeName = detail.data?.profile.trainee.name ?? 'Trainee';
@@ -169,7 +184,7 @@ function TraineeDetail({
     return labels;
   }, [detail.data]);
 
-  if (detail.isLoading) {
+  if (detail.isPending) {
     return (
       <>
         <AdminHeader />
@@ -180,7 +195,9 @@ function TraineeDetail({
     );
   }
 
-  if (!detail.data) {
+  // A failed refresh invalidates the view: showing a trainee the mentor may have lost
+  // access to is worse than showing the error state. This mirrors the old refresh.
+  if (detail.error || !detail.data) {
     const error = detail.error;
 
     const isNotFound =
@@ -213,7 +230,7 @@ function TraineeDetail({
               <ErrorState
                 title="Unable to load trainee"
                 message={error?.message ?? ''}
-                onRetry={detail.retry}
+                onRetry={() => void detail.refetch()}
               />
             </>
           )}
@@ -337,10 +354,10 @@ function TraineeDetail({
                     key={selectedTaskId}
                     traineeId={traineeId}
                     taskTitle={selectedTask?.title ?? 'Task code'}
-                    code={code.data}
-                    isLoading={code.isLoading}
+                    code={code.data ?? null}
+                    isLoading={code.isPending}
                     error={code.error}
-                    onRetry={code.retry}
+                    onRetry={() => void code.refetch()}
                     onClose={handleCloseCode}
                     onReviewSuccess={handleReviewSuccess}
                   />
@@ -365,8 +382,8 @@ function TraineeDetail({
                     tasks={aiEligibleTasks}
                     onClose={() => setAiOpen(false)}
                     onApplied={() => {
-                      detail.refresh();
-                      feedback.refresh();
+                      invalidateDetail();
+                      invalidateFeedback();
                     }}
                   />
                 )}
@@ -377,7 +394,7 @@ function TraineeDetail({
 
             {activeTab === 'flags' && (
               <>
-                {flags.isLoading && (
+                {flags.isPending && (
                   <div className={styles.state}>
                     <LoaderOverlay label="Loading flags…" />
                   </div>
@@ -387,7 +404,7 @@ function TraineeDetail({
                   <ErrorState
                     title="Unable to load flags"
                     message={flags.error.message}
-                    onRetry={flags.retry}
+                    onRetry={() => void flags.refetch()}
                   />
                 )}
 
@@ -397,7 +414,7 @@ function TraineeDetail({
 
             {activeTab === 'feedbacks' && (
               <>
-                {feedback.isLoading && (
+                {feedback.isPending && (
                   <div className={styles.state}>
                     <LoaderOverlay label="Loading feedback…" />
                   </div>
@@ -406,7 +423,7 @@ function TraineeDetail({
                   <ErrorState
                     title="Unable to load feedback"
                     message={feedback.error.message}
-                    onRetry={feedback.retry}
+                    onRetry={() => void feedback.refetch()}
                   />
                 )}
                 {feedback.data && <AdminFeedbackList feedback={feedback.data} />}
@@ -419,7 +436,7 @@ function TraineeDetail({
       {printJob && (
         <PrintReport
           detail={detail.data}
-          flags={flags.data}
+          flags={flags.data ?? null}
           feedback={feedback.data ?? null}
           dayLabels={dayLabels}
           options={printJob.options}

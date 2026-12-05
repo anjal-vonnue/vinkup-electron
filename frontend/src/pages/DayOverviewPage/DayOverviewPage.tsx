@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   ArrowRight,
   AlertCircle,
@@ -9,15 +10,7 @@ import {
   MessageSquareText,
   Send,
 } from 'lucide-react';
-import type { DayTask, DayContent, DayCurrentStatus, DayIntegrityResponse } from '@itp/types';
-import {
-  getDayTasks,
-  getDayStatus,
-  getDayJournal,
-  saveJournal,
-  completeDay,
-  getDayIntegrity,
-} from '../../api/days';
+import type { DayTask, DayContent, DayIntegrityResponse } from '@itp/types';
 import { getCourseDays } from '../../api/courses';
 import { mockDayContents } from '../../api/dayOverview';
 import DaySummary from '../../components/DaySummary/DaySummary';
@@ -30,16 +23,19 @@ import DayBreadcrumb from '../../components/DayBreadcrumb/DayBreadcrumb';
 import TaskFeedbackModal from '../../components/TaskFeedbackModal';
 import styles from './DayOverviewPage.module.css';
 import StateMessage from '../../components/StateMessage';
-import { ApiError } from '../../api/errors';
 import { useRealtimeEvent, useRealtimeRefresh } from '../../context/useRealtime';
 import Loader from '../../components/Common/LoadingState';
 import DayCelebration from '../../components/DayCelebration/DayCelebration';
 import DayIntegrityBadge from '../../components/DayIntegrityBadge/DayIntegrityBadge';
 import HelpButton from '../../components/HelpButton';
-
-type LoadResult =
-  | { dayId: string; tasks: DayTask[]; status: DayCurrentStatus; journalResponse: string }
-  | { dayId: string; error: ApiError };
+import {
+  useDayIntegrity,
+  useDayJournal,
+  useDayStatus,
+  useDayTasks,
+} from '../../hooks/queries/useDayQueries';
+import { useCompleteDay, useSaveJournal } from '../../hooks/mutations/useDayMutations';
+import { queryKeys } from '../../lib/queryKeys';
 
 function getErrorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
@@ -240,10 +236,7 @@ export default function DayOverviewPage() {
 
 function DayOverviewContent() {
   const [isJournalSaved, setIsJournalSaved] = useState(false);
-  const [isSavingJournal, setIsSavingJournal] = useState(false);
-  const [isCompletingDay, setIsCompletingDay] = useState(false);
   const [showDayCelebration, setShowDayCelebration] = useState(false);
-  const [result, setResult] = useState<LoadResult | null>(null);
   const [journalError, setJournalError] = useState<string | null>(null);
   const [completionError, setCompletionError] = useState<string | null>(null);
   const [feedbackTask, setFeedbackTask] = useState<DayTask | null>(null);
@@ -252,85 +245,52 @@ function DayOverviewContent() {
   // dayId is an opaque string. Never parse or build it here.
   const { dayId } = useParams();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
   // Static curriculum content. TODO: replace with an API call when a day endpoint exists.
   const day: DayContent | undefined = dayId ? mockDayContents[dayId] : undefined;
   const shouldLoad = Boolean(dayId && day);
 
-  const [integrity, setIntegrity] = useState<DayIntegrityResponse | null>(null);
-  const [integrityStatus, setIntegrityStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const tasksQuery = useDayTasks(dayId ?? '', shouldLoad);
+  const statusQuery = useDayStatus(dayId ?? '', shouldLoad);
+  // A journal failure is not fatal: the page still renders with an empty journal.
+  const journalQuery = useDayJournal(dayId ?? '', shouldLoad);
+  const integrityQuery = useDayIntegrity(dayId ?? '', shouldLoad);
 
-  // Hooks must run before any early return.
-  useEffect(() => {
-    if (!dayId || !shouldLoad) return;
-    let isCancelled = false; // ignore late responses after navigating away
+  const saveJournalMutation = useSaveJournal();
+  const completeDayMutation = useCompleteDay();
 
-    Promise.all([
-      getDayTasks(dayId),
-      getDayStatus(dayId),
-      // A journal failure is not fatal: the page still renders with an empty journal.
-      getDayJournal(dayId).catch(() => ({ responseText: null })),
-      getDayIntegrity(dayId).catch(() => null),
-    ])
-      .then(([tasks, status, journal, integrityData]) => {
-        if (!isCancelled) {
-          setResult({ dayId, tasks, status, journalResponse: journal.responseText ?? '' });
-          if (integrityData) {
-            setIntegrity(integrityData);
-            setIntegrityStatus('ready');
-          } else {
-            setIntegrityStatus('error');
-          }
-        }
-      })
-      .catch((error: ApiError) => {
-        if (!isCancelled) setResult({ dayId, error });
-      });
-
-    return () => {
-      isCancelled = true;
-    };
-  }, [dayId, shouldLoad]);
+  const tasks = tasksQuery.data ?? [];
+  const status = statusQuery.data ?? null;
+  const journalResponse = journalQuery.data?.responseText ?? '';
+  const integrity = integrityQuery.data ?? null;
+  const integrityStatus = integrityQuery.isPending
+    ? 'loading'
+    : integrityQuery.error
+      ? 'error'
+      : 'ready';
+  const loadError = tasksQuery.error ?? statusQuery.error;
 
   /**
    * Re-reads only the tasks and the day status. A review changes the task badges and
    * the completed count; re-fetching the journal here would overwrite what is being typed.
    */
-  const refreshTasks = useCallback(async () => {
+  const refreshTasks = () => {
     if (!dayId || !shouldLoad) return;
-
-    try {
-      const [nextTasks, nextStatus] = await Promise.all([getDayTasks(dayId), getDayStatus(dayId)]);
-      setResult((previous) =>
-        previous && previous.dayId === dayId && !('error' in previous)
-          ? { ...previous, tasks: nextTasks, status: nextStatus }
-          : previous
-      );
-    } catch {
-      // Best effort: the next event, reconnect or page load catches up.
-    }
-  }, [dayId, shouldLoad]);
+    void queryClient.invalidateQueries({ queryKey: queryKeys.days.tasks(dayId), exact: true });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.days.status(dayId), exact: true });
+  };
 
   // A mentor's approval or rework request changes the badges while this page stays open.
   useRealtimeEvent((event) => {
     if (event.type !== 'task.reviewed') return;
-    void refreshTasks();
+    refreshTasks();
   });
 
   // After a stream reconnect, catch a review that landed while the stream was down.
-  useRealtimeRefresh(() => {
-    void refreshTasks();
-  });
+  useRealtimeRefresh(refreshTasks);
 
-  // Only trust a result that belongs to the current dayId.
-  const current = result && result.dayId === dayId ? result : null;
-  const error = current && 'error' in current ? current.error : null;
-  const tasks = current && 'tasks' in current ? current.tasks : [];
-  const status = current && 'status' in current ? current.status : null;
-  const journalResponse = current && 'journalResponse' in current ? current.journalResponse : '';
-  const isLoading = shouldLoad && current === null;
-
-  if (!day || error?.code === 'NOT_FOUND') {
+  if (!day || loadError?.code === 'NOT_FOUND') {
     return (
       <>
         <Header />
@@ -347,11 +307,15 @@ function DayOverviewContent() {
     );
   }
 
-  if (isLoading) {
+  // Wait for the journal too, so DailyJournal mounts with its saved text.
+  if (
+    shouldLoad &&
+    (tasksQuery.isPending || statusQuery.isPending || journalQuery.isPending)
+  ) {
     return <Loader />;
   }
 
-  if (status?.isLocked || error?.code === 'DAY_LOCKED') {
+  if (status?.isLocked || loadError?.code === 'DAY_LOCKED') {
     return (
       <>
         <Header />
@@ -368,7 +332,7 @@ function DayOverviewContent() {
     );
   }
 
-  if (error || !status) {
+  if (loadError || !status) {
     return (
       <>
         <Header />
@@ -393,16 +357,13 @@ function DayOverviewContent() {
   async function handleSaveJournal(responseText: string) {
     if (!day) return;
     setJournalError(null);
-    setIsSavingJournal(true);
     setIsJournalSaved(false);
 
     try {
-      await saveJournal(day.dayId, responseText);
+      await saveJournalMutation.mutateAsync({ dayId: day.dayId, responseText });
       setIsJournalSaved(true);
     } catch (err) {
       setJournalError(getErrorMessage(err, 'Failed to save journal response.'));
-    } finally {
-      setIsSavingJournal(false);
     }
   }
 
@@ -411,16 +372,15 @@ function DayOverviewContent() {
     // State updates are asynchronous; the ref closes the rapid double-click window.
     completionAttempted.current = true;
     setCompletionError(null);
-    setIsCompletingDay(true);
 
     try {
-      // The server decides whether the day can be completed (rule 2).
-      const updatedStatus = await completeDay(day.dayId);
-
-      setResult((previous) => {
-        if (!previous || 'error' in previous) return previous;
-        return { ...previous, status: updatedStatus };
+      // The server decides whether the day can be completed (rule 2). The mutation
+      // writes the returned status to the cache and refreshes the affected lists.
+      const updatedStatus = await completeDayMutation.mutateAsync({
+        dayId: day.dayId,
+        courseId: day.courseSlug,
       });
+
       if (updatedStatus.isCompleted) {
         setShowDayCelebration(true);
       } else {
@@ -429,8 +389,6 @@ function DayOverviewContent() {
     } catch (err) {
       completionAttempted.current = false;
       setCompletionError(getErrorMessage(err, 'Failed to complete the day.'));
-    } finally {
-      setIsCompletingDay(false);
     }
   }
 
@@ -440,7 +398,11 @@ function DayOverviewContent() {
     const { courseSlug, dayNumber } = day;
 
     try {
-      const courseDays = await getCourseDays(courseSlug);
+      const courseDays = await queryClient.fetchQuery({
+        queryKey: queryKeys.courses.days(courseSlug),
+        queryFn: () => getCourseDays(courseSlug),
+        retry: false,
+      });
       const nextDay = courseDays.find((courseDay) => courseDay.dayNumber === dayNumber + 1);
       if (!nextDay) {
         setCompletionError('The next day could not be found. Please return to the dashboard.');
@@ -493,7 +455,7 @@ function DayOverviewContent() {
             <DailyJournal
               prompts={day.journalPrompt ? [day.journalPrompt] : []}
               initialResponse={journalResponse}
-              isSaving={isSavingJournal}
+              isSaving={saveJournalMutation.isPending}
               isSaved={isJournalSaved}
               onSave={(responseText) => void handleSaveJournal(responseText)}
             />
@@ -509,7 +471,7 @@ function DayOverviewContent() {
           completedTasks={completedTasks}
           totalTasks={requiredTasks}
           isCompleted={status.isCompleted}
-          isSubmitting={isCompletingDay}
+          isSubmitting={completeDayMutation.isPending}
           onComplete={handleCompleteDay}
           showNextDay={day.dayNumber < day.totalDays}
           onNextDay={handleNextDay}

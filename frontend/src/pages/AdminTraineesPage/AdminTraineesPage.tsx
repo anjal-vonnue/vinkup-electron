@@ -1,6 +1,5 @@
-import { useEffect, useState } from 'react';
-import type { AdminTraineeSummary } from '@itp/types';
-import { getAdminTrainees } from '../../api/admin';
+import { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import AdminHeader from '../../components/AdminHeader';
 import LoaderOverlay from '../../components/Common/LoadingState';
 import { ErrorState } from '../../components/Common/ErrorState';
@@ -12,14 +11,11 @@ import { filterTrainees, sortTrainees } from '../../lib/traineeListState';
 import { useRealtimeEvent, useRealtimeRefresh } from '../../context/useRealtime';
 import TraineeListToolbar from './TraineeListToolbar';
 import { useTraineeListParams } from './useTraineeListParams';
-import {
-  medianDaysCompleted,
-  needsAttention,
-  sortTraineesByName,
-  toCsv,
-} from '../../lib/adminTrainees';
+import { medianDaysCompleted, needsAttention, toCsv } from '../../lib/adminTrainees';
 import { csvFilename, downloadCsv } from '../../lib/downloadCsv';
 import { todayKey } from '../../lib/platformDate';
+import { useAdminTrainees } from '../../hooks/queries/useAdminQueries';
+import { queryKeys } from '../../lib/queryKeys';
 import PendingReviewPanel from './PendingReviewPanel';
 import SlackIntegrationSection from './SlackIntegrationSection';
 
@@ -54,36 +50,18 @@ const PAGE_VIEWS: { id: PageView; label: string }[] = [
 
 /** /admin: read-only overview of the trainees currently assigned to this mentor. */
 export default function AdminTraineesPage() {
-  const [trainees, setTrainees] = useState<AdminTraineeSummary[] | null>(null);
-  const [error, setError] = useState<Error | null>(null);
-  const [attempt, setAttempt] = useState(0);
+  const queryClient = useQueryClient();
+  const { data: trainees, error, isPending, refetch } = useAdminTrainees();
   const { query, sort, attentionOnly, setQuery, setSort, setAttentionOnly } =
     useTraineeListParams();
   const [view, setView] = useState<PageView>('dashboard');
 
-  useEffect(() => {
-    // Ignore a response that arrives after the mentor left the page or retried.
-    let isCancelled = false;
-
-    getAdminTrainees()
-      .then((data) => {
-        if (isCancelled) return;
-        setTrainees(sortTraineesByName(data));
-      })
-      .catch((caught: unknown) => {
-        if (!isCancelled) {
-          setError(caught instanceof Error ? caught : new Error('Something went wrong.'));
-        }
-      });
-
-    return () => {
-      isCancelled = true;
-    };
-  }, [attempt]);
+  const reloadTrainees = () => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.admin.trainees() });
+  };
 
   const handleRetry = () => {
-    setError(null);
-    setAttempt((n) => n + 1);
+    void refetch();
   };
 
   // Work started, a submission, an integrity flag, or a reassignment changes the list.
@@ -96,14 +74,10 @@ export default function AdminTraineesPage() {
     ) {
       return;
     }
-    setError(null);
-    setAttempt((n) => n + 1);
+    reloadTrainees();
   });
 
-  useRealtimeRefresh(() => {
-    setError(null);
-    setAttempt((n) => n + 1);
-  });
+  useRealtimeRefresh(reloadTrainees);
 
   if (error) {
     return (
@@ -121,7 +95,7 @@ export default function AdminTraineesPage() {
     );
   }
 
-  if (!trainees) {
+  if (isPending || !trainees) {
     return (
       <>
         <AdminHeader />

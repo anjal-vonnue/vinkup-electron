@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClientProvider } from '@tanstack/react-query';
 import type { LeaveRequest } from '@itp/types';
 
 import LeaveRequestsPage from './LeaveRequestsPage';
 import { createLeaveRequest, getMyLeaveRequests } from '../../api/leave';
+import { createTestQueryClient } from '../../test/renderWithQueryClient';
 
 vi.mock('../../api/leave', () => ({
   createLeaveRequest: vi.fn(),
@@ -89,6 +91,14 @@ const approvedThenRejected: LeaveRequest = {
   ],
 };
 
+function renderPage() {
+  return render(
+    <QueryClientProvider client={createTestQueryClient()}>
+      <LeaveRequestsPage />
+    </QueryClientProvider>
+  );
+}
+
 describe('LeaveRequestsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -97,7 +107,7 @@ describe('LeaveRequestsPage', () => {
   });
 
   it('shows the trainee history including the decision and feedback', async () => {
-    render(<LeaveRequestsPage />);
+    renderPage();
 
     expect(await screen.findByText('Conference')).toBeTruthy();
     expect(screen.getByText('Attending a two-day conference.')).toBeTruthy();
@@ -109,7 +119,7 @@ describe('LeaveRequestsPage', () => {
   it('shows both decisions after a Manager rejects a Mentor approval', async () => {
     vi.mocked(getMyLeaveRequests).mockResolvedValue([approvedThenRejected]);
 
-    render(<LeaveRequestsPage />);
+    renderPage();
 
     expect(await screen.findByText('Conference in July')).toBeTruthy();
     expect(screen.getByText(/Mock Mentor \(mentor\)/)).toBeTruthy();
@@ -121,13 +131,13 @@ describe('LeaveRequestsPage', () => {
   it('shows an empty state when the trainee has no requests', async () => {
     vi.mocked(getMyLeaveRequests).mockResolvedValue([]);
 
-    render(<LeaveRequestsPage />);
+    renderPage();
 
     expect(await screen.findByText(/You have not submitted any leave requests yet/)).toBeTruthy();
   });
 
   it('validates required fields before calling the API', async () => {
-    render(<LeaveRequestsPage />);
+    renderPage();
     await screen.findByText('Conference');
 
     fireEvent.click(screen.getByRole('button', { name: 'Submit request' }));
@@ -138,7 +148,7 @@ describe('LeaveRequestsPage', () => {
   });
 
   it('submits a request and shows a confirmation', async () => {
-    render(<LeaveRequestsPage />);
+    renderPage();
     await screen.findByText('Conference');
 
     fireEvent.change(screen.getByLabelText('Subject'), {
@@ -160,7 +170,7 @@ describe('LeaveRequestsPage', () => {
   it('shows a load error with a retry action', async () => {
     vi.mocked(getMyLeaveRequests).mockRejectedValue(new Error('Could not load requests.'));
 
-    render(<LeaveRequestsPage />);
+    renderPage();
 
     expect(await screen.findByText('Could not load requests.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
