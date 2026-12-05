@@ -231,25 +231,19 @@ export class WorkspaceManager {
           if (input.requiresPostgres && !existing.database) {
             existing.database = await resolvePostgresEnvironment(taskId, host.path);
           }
+          if (input.setupSql?.trim() && input.setupSql !== existing.setupSql) {
+            existing.setupSql = input.setupSql;
+            if (existing.database) {
+              await applySetupSql(existing.database.url, input.setupSql, host.path);
+            }
+          }
           return {
             previewUrl: existing.server.url,
             nodeVersion: host.nodeVersion,
             error: host.error,
+            databaseName: existing.database?.database ?? null,
           };
         }
-        if (input.setupSql?.trim() && input.setupSql !== existing.setupSql) {
-          existing.setupSql = input.setupSql;
-          if (existing.database) {
-            await applySetupSql(existing.database.url, input.setupSql, host.path);
-          }
-        }
-        return {
-          previewUrl: existing.server.url,
-          nodeVersion: host.nodeVersion,
-          error: host.error,
-          databaseName: existing.database?.database ?? null,
-        };
-      }
 
         const root = path.resolve(this.callbacks.baseDir, taskId);
         const relative = path.relative(path.resolve(this.callbacks.baseDir), root);
@@ -306,31 +300,6 @@ export class WorkspaceManager {
             },
           });
 
-        session = {
-          taskId,
-          root,
-          written,
-          watcher,
-          server,
-          staticPreviewDisposer: null,
-          terminals: new Map(),
-          nextTerminalNumber: 1,
-          install: null,
-          installedPackageJson: null,
-          run: null,
-          servers: new Map(),
-          portMonitors: new Map(),
-          pendingPorts: new Set(),
-          database,
-          setupSql: input.setupSql ?? null,
-          closed: false,
-        };
-
-        // Only HTML/CSS/JavaScript previews come from this app-managed server.
-        // React and other Node courses keep their terminal-discovered dev servers.
-        const register = this.callbacks.registerStaticPreview;
-        if (usesTrustedStaticPreview(taskId) && register) {
-          session.staticPreviewDisposer = register(taskId, server.port, () => server.isListening());
           session = {
             taskId,
             root,
@@ -348,6 +317,7 @@ export class WorkspaceManager {
             portMonitors: new Map(),
             pendingPorts: new Set(),
             database,
+            setupSql: input.setupSql ?? null,
             closed: false,
           };
 
@@ -366,16 +336,13 @@ export class WorkspaceManager {
           throw error;
         }
 
-      const host = await resolveHostEnvironment();
-      return {
-        previewUrl: session.server.url,
-        nodeVersion: host.nodeVersion,
-        error: host.error,
-        databaseName: session.database?.database ?? null,
-      };
-    });
         const host = await resolveHostEnvironment();
-        return { previewUrl: session.server.url, nodeVersion: host.nodeVersion, error: host.error };
+        return {
+          previewUrl: session.server.url,
+          nodeVersion: host.nodeVersion,
+          error: host.error,
+          databaseName: session.database?.database ?? null,
+        };
       });
     } finally {
       this.endOpening(taskId);

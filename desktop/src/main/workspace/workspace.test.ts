@@ -661,6 +661,44 @@ describe('WorkspaceManager', () => {
     }
   }, 20_000);
 
+  it('applies setup SQL when an already-open workspace receives it later', async () => {
+    if (!postgresReachable()) return;
+    const baseDir = await temporaryRoot();
+    const manager = new WorkspaceManager({
+      baseDir,
+      emitEvent: () => undefined,
+      emitTerminalData: () => undefined,
+      emitTerminalExit: () => undefined,
+    });
+    const taskId = 'cp-44444444-4444-4444-4444-444444444444-q1';
+    const database = databaseNameFor(taskId);
+    dropDatabases(taskId);
+
+    try {
+      await manager.open({
+        taskId,
+        files: { 'answer.sql': 'select 1;' },
+        requiresPostgres: true,
+      });
+      expect(queryDatabase(database, "select to_regclass('customers') is null")).toBe('t');
+
+      // Reopening without closing takes the existing-session path, which must
+      // still apply newly supplied setup SQL and report the database name.
+      const reopened = await manager.open({
+        taskId,
+        files: { 'answer.sql': 'select 2;' },
+        requiresPostgres: true,
+        setupSql: 'create table customers (id int);',
+      });
+
+      expect(reopened.databaseName).toBe(database);
+      expect(queryDatabase(database, 'select count(*) from customers')).toBe('0');
+    } finally {
+      await manager.close(taskId);
+      dropDatabases(taskId);
+    }
+  }, 30_000);
+
   it('resets a checkpoint database and reapplies its setup SQL', async () => {
     if (!postgresReachable()) return;
     const baseDir = await temporaryRoot();
