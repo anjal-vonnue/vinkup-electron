@@ -8,12 +8,16 @@ const execFileAsync = promisify(execFile);
 const PSQL_TIMEOUT_MS = 5_000;
 /** Schema and seed SQL can be larger than a version check. */
 const SETUP_TIMEOUT_MS = 30_000;
+/** Dropping a database can wait for open connections to close. */
+const RESET_TIMEOUT_MS = 30_000;
 /** Created inside the setup transaction, so a failed setup is retried on the next open. */
 const SETUP_MARKER_TABLE = 'public.vinkup_checkpoint_setup';
 const MAX_DATABASE_NAME = 63;
 const DATABASE_PREFIX = 'vinkup';
 /** psql connects to this database to run CREATE DATABASE and to check the server. */
 const MAINTENANCE_DATABASE = 'postgres';
+/** These are never a course database, so a reset must not target them. */
+const RESERVED_DATABASES = new Set(['postgres', 'template0', 'template1']);
 
 export type PostgresEnvironment = {
   /** The course's database, shared by every task in it. */
@@ -203,15 +207,23 @@ async function runPsql(
 /**
  * Loads a checkpoint question's setup SQL into the machine's database once. The marker table
  * is created in the same transaction, so a setup that fails halfway leaves nothing behind and
- * is retried the next time the workspace opens.
+ * is retried the next time the workspace opens. A reset passes `force` because it has just
+ * recreated the database and must apply the setup again.
  */
-export async function applySetupSql(url: string, sql: string, pathValue: string): Promise<void> {
-  const marker = await runPsql(
-    url,
-    ['-Atqc', `select to_regclass('${SETUP_MARKER_TABLE}') is not null`],
-    pathValue
-  );
-  if (marker.stdout.trim() === 't') return;
+export async function applySetupSql(
+  url: string,
+  sql: string,
+  pathValue: string,
+  options: { force?: boolean } = {}
+): Promise<void> {
+  if (!options.force) {
+    const marker = await runPsql(
+      url,
+      ['-Atqc', `select to_regclass('${SETUP_MARKER_TABLE}') is not null`],
+      pathValue
+    );
+    if (marker.stdout.trim() === 't') return;
+  }
 
   await runPsql(
     url,
@@ -224,6 +236,117 @@ export async function applySetupSql(url: string, sql: string, pathValue: string)
     ],
     pathValue,
     SETUP_TIMEOUT_MS
+  );
+}
+
+/** Refuses names that are not safe to interpolate into a database statement. */
+export function assertResettableDatabase(database: string): void {
+  if (!/^[A-Za-z0-9_]+$/.test(database) || database.length > MAX_DATABASE_NAME) {
+    throw new PostgresUnavailableError(`Invalid database name "${database}".`);
+  }
+  if (RESERVED_DATABASES.has(database)) {
+    throw new PostgresUnavailableError(
+      `Refusing to reset the PostgreSQL system database "${database}".`
+    );
+  }
+}
+
+/**
+ * Drops and recreates one course database through the maintenance connection, then reapplies
+ * its setup SQL. The maintenance connection never points at the database being dropped.
+ */
+export async function resetPostgresDatabase(
+  environment: PostgresEnvironment,
+  setupSql: string | null,
+  pathValue: string
+): Promise<void> {
+  const database = environment.database;
+  assertResettableDatabase(database);
+
+  const maintenance = urlFor(MAINTENANCE_DATABASE, baseUrlFor());
+  try {
+    await dropDatabase(maintenance, database, environment.serverVersion, pathValue);
+  } catch (error) {
+    throw resetFailure(database, 'drop', error);
+  }
+
+  try {
+    await runPsql(
+      maintenance,
+      ['-v', 'ON_ERROR_STOP=1', '-c', `CREATE DATABASE "${database}"`],
+      pathValue,
+      RESET_TIMEOUT_MS
+    );
+  } catch (error) {
+    throw new PostgresUnavailableError(
+      `The "${database}" database was dropped but could not be recreated. ` +
+        `Reopen the task or run createdb "${database}". ${messageOf(error).trim()}`
+    );
+  }
+
+  if (setupSql?.trim()) {
+    try {
+      await applySetupSql(environment.url, setupSql, pathValue, { force: true });
+    } catch (error) {
+      throw new PostgresUnavailableError(
+        `The "${database}" database was recreated, but its setup SQL failed. ` +
+          `Reset the database again to retry. ${messageOf(error).trim()}`
+      );
+    }
+  }
+}
+
+async function dropDatabase(
+  maintenanceUrl: string,
+  database: string,
+  serverVersion: string,
+  pathValue: string
+): Promise<void> {
+  if (serverSupportsForceDrop(serverVersion)) {
+    try {
+      await runPsql(
+        maintenanceUrl,
+        ['-v', 'ON_ERROR_STOP=1', '-c', `DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`],
+        pathValue,
+        RESET_TIMEOUT_MS
+      );
+      return;
+    } catch (error) {
+      // PostgreSQL 13+ understands FORCE. A very old server rejects the syntax; fall back.
+      if (!/syntax error|unrecognized/i.test(messageOf(error))) throw error;
+    }
+  }
+
+  // Older servers have no FORCE option: disconnect the task's clients before dropping.
+  await runPsql(
+    maintenanceUrl,
+    [
+      '-v',
+      'ON_ERROR_STOP=1',
+      '-c',
+      `SELECT pg_terminate_backend(pid) FROM pg_stat_activity ` +
+        `WHERE datname = '${database}' AND pid <> pg_backend_pid()`,
+    ],
+    pathValue,
+    RESET_TIMEOUT_MS
+  );
+  await runPsql(
+    maintenanceUrl,
+    ['-v', 'ON_ERROR_STOP=1', '-c', `DROP DATABASE IF EXISTS "${database}"`],
+    pathValue,
+    RESET_TIMEOUT_MS
+  );
+}
+
+function serverSupportsForceDrop(serverVersion: string): boolean {
+  const major = Number.parseInt(serverVersion.split('.')[0] ?? '', 10);
+  return Number.isFinite(major) && major >= 13;
+}
+
+function resetFailure(database: string, action: 'drop', error: unknown): PostgresUnavailableError {
+  const detail = messageOf(error).replace(/\s+/g, ' ').trim();
+  return new PostgresUnavailableError(
+    `Could not ${action} the "${database}" database.${detail ? ` ${detail.slice(0, 240)}` : ''}`
   );
 }
 

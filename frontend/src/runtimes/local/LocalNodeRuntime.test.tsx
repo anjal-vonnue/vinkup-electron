@@ -2,9 +2,11 @@
 
 import '@testing-library/jest-dom/vitest';
 import { StrictMode } from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DesktopApi, WorkspaceEvent } from '@itp/types';
+import { ToastProvider } from '../../components/Toast';
 import { RunnerProvider } from '../runnerContext';
 import { WorkspaceProvider } from '../../pages/TaskPage/state/WorkspaceContext';
 import { taskFixture } from '../../test/fixtures/task';
@@ -106,7 +108,9 @@ function renderRuntime() {
         taskId="t1"
       >
         <RunnerProvider>
-          <LocalNodeRuntime task={task} isVisible={true} />
+          <ToastProvider>
+            <LocalNodeRuntime task={task} isVisible={true} />
+          </ToastProvider>
         </RunnerProvider>
       </WorkspaceProvider>
     </StrictMode>
@@ -121,11 +125,17 @@ beforeEach(() => {
   window.desktop = {
     workspace: {
       open: vi.fn(() =>
-        Promise.resolve({ previewUrl: 'http://127.0.0.1:4100', nodeVersion: '24.0.0', error: null })
+        Promise.resolve({
+          previewUrl: 'http://127.0.0.1:4100',
+          nodeVersion: '24.0.0',
+          error: null,
+          databaseName: null,
+        })
       ),
       sync: vi.fn(() => Promise.resolve()),
       reload: vi.fn(() => Promise.resolve({})),
       close: vi.fn(() => Promise.resolve()),
+      resetDatabase: vi.fn(() => Promise.resolve({ database: 'support_tickets' })),
       getEnvironment: vi.fn(() => Promise.resolve({ nodeVersion: '24.0.0', error: null })),
       onEvent: (listener: (event: WorkspaceEvent) => void) => {
         workspaceListeners.push(listener);
@@ -214,5 +224,97 @@ describe('LocalNodeRuntime', () => {
     emit({ type: 'server-closed', taskId: 't1', port: 3000 });
     await waitFor(() => expect(screen.queryByTestId('preview-3000')).not.toBeInTheDocument());
     expect(screen.getByTestId('preview-5173')).toBeInTheDocument();
+  });
+
+  it('does not show the reset action for a task without a PostgreSQL database', async () => {
+    renderRuntime();
+
+    await waitFor(() => expect(screen.getByRole('tab', { name: /T1/ })).toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: 'Reset database' })).not.toBeInTheDocument();
+  });
+
+  it('asks first, then resets the PostgreSQL database and shows a success toast', async () => {
+    const user = userEvent.setup();
+    vi.mocked(window.desktop!.workspace.open).mockResolvedValue({
+      previewUrl: 'http://127.0.0.1:4100',
+      nodeVersion: '24.0.0',
+      error: null,
+      databaseName: 'support_tickets',
+    });
+    const resetDatabase = vi.mocked(window.desktop!.workspace.resetDatabase);
+    resetDatabase.mockResolvedValue({ database: 'support_tickets' });
+    renderRuntime();
+
+    await user.click(await screen.findByRole('button', { name: 'Reset database' }));
+    expect(screen.getByRole('heading', { name: 'Reset your database?' })).toBeInTheDocument();
+    expect(resetDatabase).not.toHaveBeenCalled();
+
+    const confirm = screen.getAllByRole('button', { name: 'Reset database' }).at(-1) as HTMLElement;
+    await user.click(confirm);
+
+    await waitFor(() => expect(resetDatabase).toHaveBeenCalledWith('t1'));
+    expect(await screen.findByText('Database "support_tickets" was reset.')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('heading', { name: 'Reset your database?' })
+      ).not.toBeInTheDocument()
+    );
+  });
+
+  it('shows the failure in the dialog and a toast, then allows another try', async () => {
+    const user = userEvent.setup();
+    vi.mocked(window.desktop!.workspace.open).mockResolvedValue({
+      previewUrl: 'http://127.0.0.1:4100',
+      nodeVersion: '24.0.0',
+      error: null,
+      databaseName: 'vinkup_prisma',
+    });
+    const resetDatabase = vi.mocked(window.desktop!.workspace.resetDatabase);
+    resetDatabase.mockRejectedValue(new Error('PostgreSQL is not running.'));
+    renderRuntime();
+
+    await user.click(await screen.findByRole('button', { name: 'Reset database' }));
+    const confirm = screen.getAllByRole('button', { name: 'Reset database' }).at(-1) as HTMLElement;
+    await user.click(confirm);
+
+    await waitFor(() => expect(resetDatabase).toHaveBeenCalledWith('t1'));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('PostgreSQL is not running.')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Reset your database?' })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: 'Reset database' }).at(-1)).toBeEnabled()
+    );
+  });
+
+  it('disables the confirmation while the reset is in progress', async () => {
+    const user = userEvent.setup();
+    vi.mocked(window.desktop!.workspace.open).mockResolvedValue({
+      previewUrl: 'http://127.0.0.1:4100',
+      nodeVersion: '24.0.0',
+      error: null,
+      databaseName: 'support_tickets',
+    });
+    let resolveReset!: (value: { database: string }) => void;
+    const resetDatabase = vi.mocked(window.desktop!.workspace.resetDatabase);
+    resetDatabase.mockReturnValue(
+      new Promise((resolve) => {
+        resolveReset = resolve;
+      })
+    );
+    renderRuntime();
+
+    await user.click(await screen.findByRole('button', { name: 'Reset database' }));
+    const confirm = screen.getAllByRole('button', { name: 'Reset database' }).at(-1) as HTMLElement;
+    await user.click(confirm);
+
+    await waitFor(() => expect(confirm).toBeDisabled());
+    act(() => {
+      resolveReset({ database: 'support_tickets' });
+    });
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('heading', { name: 'Reset your database?' })
+      ).not.toBeInTheDocument()
+    );
   });
 });

@@ -10,6 +10,7 @@ import type {
   TerminalDataEvent,
   TerminalExitEvent,
   TerminalOpenResult,
+  WorkspaceDatabaseResetResult,
   WorkspaceEnvironment,
   WorkspaceEvent,
   WorkspaceOpenInput,
@@ -117,6 +118,11 @@ const api: DesktopApi = {
     reload: (taskId: string) =>
       ipcRenderer.invoke('workspace:reload', taskId) as Promise<Record<string, string>>,
     close: (taskId: string) => ipcRenderer.invoke('workspace:close', taskId) as Promise<void>,
+    resetDatabase: (taskId: string) =>
+      ipcRenderer.invoke(
+        'workspace:reset-database',
+        taskId
+      ) as Promise<WorkspaceDatabaseResetResult>,
     getEnvironment: () =>
       ipcRenderer.invoke('workspace:get-environment') as Promise<WorkspaceEnvironment>,
     onEvent: (listener: (event: WorkspaceEvent) => void) => {

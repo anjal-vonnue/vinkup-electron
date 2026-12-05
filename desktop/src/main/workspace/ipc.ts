@@ -92,6 +92,11 @@ export function registerWorkspaceIpc({ manager, assertTrustedSender }: Workspace
     await manager.close(taskId);
   });
 
+  ipcMain.handle('workspace:reset-database', (event, taskId: unknown) => {
+    assertTrustedSender(event);
+    return manager.resetDatabase(taskId);
+  });
+
   ipcMain.handle('workspace:get-environment', (event) => {
     assertTrustedSender(event);
     return manager.getEnvironment();

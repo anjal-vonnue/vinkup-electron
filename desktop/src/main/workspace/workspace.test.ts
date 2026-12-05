@@ -126,6 +126,13 @@ function dropDatabases(taskId: string): void {
   }
 }
 
+function queryDatabase(database: string, sql: string): string {
+  return execFileSync('psql', [urlFor(database, baseUrlFor()), '-Atqc', sql], {
+    encoding: 'utf8',
+    timeout: 5_000,
+  }).trim();
+}
+
 afterEach(async () => {
   await Promise.all(
     temporaryRoots.splice(0).map((root) => rm(root, { recursive: true, force: true }))
@@ -623,6 +630,160 @@ describe('WorkspaceManager', () => {
       await manager.close(taskId);
     } finally {
       dropDatabases(taskId);
+    }
+  }, 30_000);
+
+  it('reports the PostgreSQL database name for a task that uses one', async () => {
+    if (!postgresReachable()) return;
+    const baseDir = await temporaryRoot();
+    const manager = new WorkspaceManager({
+      baseDir,
+      emitEvent: () => undefined,
+      emitTerminalData: () => undefined,
+      emitTerminalExit: () => undefined,
+    });
+    const taskId = 'it-course-day-01-t-1';
+    dropDatabases(taskId);
+
+    try {
+      const opened = await manager.open({
+        taskId,
+        files: {
+          'package.json': JSON.stringify({ dependencies: { '@prisma/adapter-pg': '7.10.0' } }),
+          'prisma/schema.prisma': 'model Ticket {\n  id Int @id\n}\n',
+        },
+      });
+
+      expect(opened.databaseName).toBe('vinkup_it_course');
+    } finally {
+      await manager.close(taskId);
+      dropDatabases(taskId);
+    }
+  }, 20_000);
+
+  it('resets a checkpoint database and reapplies its setup SQL', async () => {
+    if (!postgresReachable()) return;
+    const baseDir = await temporaryRoot();
+    const manager = new WorkspaceManager({
+      baseDir,
+      emitEvent: () => undefined,
+      emitTerminalData: () => undefined,
+      emitTerminalExit: () => undefined,
+    });
+    const taskId = 'cp-22222222-2222-2222-2222-222222222222-q1';
+    const database = databaseNameFor(taskId);
+    const setupSql = 'create table customers (id int); insert into customers values (1);';
+    dropDatabases(taskId);
+
+    try {
+      await manager.open({
+        taskId,
+        files: { 'answer.sql': 'select 1;' },
+        requiresPostgres: true,
+        setupSql,
+      });
+      expect(queryDatabase(database, 'select count(*) from customers')).toBe('1');
+      queryDatabase(database, 'insert into customers values (2);');
+      expect(queryDatabase(database, 'select count(*) from customers')).toBe('2');
+
+      const result = await manager.resetDatabase(taskId);
+
+      expect(result).toEqual({ database });
+      expect(queryDatabase(database, 'select count(*) from customers')).toBe('1');
+    } finally {
+      await manager.close(taskId);
+      dropDatabases(taskId);
+    }
+  }, 30_000);
+
+  it('rejects a database reset for a task without PostgreSQL', async () => {
+    const baseDir = await temporaryRoot();
+    const manager = new WorkspaceManager({
+      baseDir,
+      emitEvent: () => undefined,
+      emitTerminalData: () => undefined,
+      emitTerminalExit: () => undefined,
+    });
+    await manager.open({ taskId: 'task_reset_node', files: { 'index.js': 'console.log(1)' } });
+
+    try {
+      await expect(manager.resetDatabase('task_reset_node')).rejects.toThrow(
+        /does not use a PostgreSQL database/
+      );
+    } finally {
+      await manager.close('task_reset_node');
+    }
+  });
+
+  it('rejects a database reset before the workspace opens', async () => {
+    const baseDir = await temporaryRoot();
+    const manager = new WorkspaceManager({
+      baseDir,
+      emitEvent: () => undefined,
+      emitTerminalData: () => undefined,
+      emitTerminalExit: () => undefined,
+    });
+
+    await expect(manager.resetDatabase('task_reset_closed')).rejects.toThrow(/Open the workspace/);
+  });
+
+  it('rejects a repeated reset while the first is still running', async () => {
+    if (!postgresReachable()) return;
+    const baseDir = await temporaryRoot();
+    const manager = new WorkspaceManager({
+      baseDir,
+      emitEvent: () => undefined,
+      emitTerminalData: () => undefined,
+      emitTerminalExit: () => undefined,
+    });
+    const taskId = 'cp-33333333-3333-3333-3333-333333333333-q1';
+    dropDatabases(taskId);
+
+    try {
+      await manager.open({
+        taskId,
+        files: { 'answer.sql': 'select 1;' },
+        requiresPostgres: true,
+        setupSql: 'create table customers (id int);',
+      });
+
+      const first = manager.resetDatabase(taskId);
+      await expect(manager.resetDatabase(taskId)).rejects.toThrow(/already in progress/);
+      await first;
+    } finally {
+      await manager.close(taskId);
+      dropDatabases(taskId);
+    }
+  }, 30_000);
+
+  it('rejects a reset of the same course database from another task', async () => {
+    if (!postgresReachable()) return;
+    const baseDir = await temporaryRoot();
+    const manager = new WorkspaceManager({
+      baseDir,
+      emitEvent: () => undefined,
+      emitTerminalData: () => undefined,
+      emitTerminalExit: () => undefined,
+    });
+    const firstTask = 'it-course-day-01-t-1';
+    const secondTask = 'it-course-day-02-t-1';
+    const files = {
+      'package.json': JSON.stringify({ dependencies: { '@prisma/adapter-pg': '7.10.0' } }),
+      'prisma/schema.prisma': 'model Ticket {\n  id Int @id\n}\n',
+    };
+    dropDatabases(firstTask);
+
+    try {
+      await manager.open({ taskId: firstTask, files });
+      await manager.open({ taskId: secondTask, files });
+
+      const first = manager.resetDatabase(firstTask);
+      await expect(manager.resetDatabase(secondTask)).rejects.toThrow(/already in progress/);
+      await first;
+    } finally {
+      await manager.close(firstTask);
+      await manager.close(secondTask);
+      dropDatabases(firstTask);
     }
   }, 30_000);
 
