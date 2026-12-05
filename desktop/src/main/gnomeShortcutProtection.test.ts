@@ -166,6 +166,7 @@ describe('GnomeShortcutProtection', () => {
 
     await protection.restorePreviousSession();
     await protection.setTraineeActive(true);
+    await protection.installRecovery('/unused-recovery-helper.py');
 
     expect(runCommand).not.toHaveBeenCalled();
   });

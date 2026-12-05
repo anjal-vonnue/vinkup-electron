@@ -109,6 +109,13 @@ async function bootstrap(): Promise<void> {
   } catch (error) {
     console.error('[desktop] Failed to restore GNOME shortcuts from a previous session', error);
   }
+  try {
+    await gnomeShortcutProtection.installRecovery(
+      path.join(__dirname, 'gnome-shortcut-recovery.py')
+    );
+  } catch (error) {
+    console.error('[desktop] Failed to install GNOME shortcut recovery', error);
+  }
 
   // The desktop shell does not need camera, microphone, location, notifications or
   // clipboard-read permissions. Add specific permissions here only when a feature needs them.
