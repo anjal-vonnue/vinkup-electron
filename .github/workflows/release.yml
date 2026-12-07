@@ -81,3 +81,136 @@ jobs:
             desktop/release/*.deb
           if-no-files-found: error
           retention-days: 7
+
+  sign:
+    name: Sign Linux packages
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Download unsigned Linux packages
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-unsigned
+          path: artifacts
+
+      - name: Create detached GPG signatures
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+
+          if [[ -z "${GPG_PRIVATE_KEY:-}" ]]; then
+            echo "::error::Missing GPG_PRIVATE_KEY repository secret."
+            exit 1
+          fi
+
+          export GNUPGHOME="$(mktemp -d)"
+          chmod 700 "$GNUPGHOME"
+          cleanup() {
+            gpgconf --kill all >/dev/null 2>&1 || true
+            rm -rf "$GNUPGHOME"
+          }
+          trap cleanup EXIT
+
+          printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --import
+
+          FINGERPRINT="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" { print $10; exit }')"
+          if [[ -z "$FINGERPRINT" ]]; then
+            echo "::error::No GPG secret key was imported from GPG_PRIVATE_KEY."
+            exit 1
+          fi
+
+          shopt -s nullglob
+          appimages=(artifacts/*.AppImage)
+          debs=(artifacts/*.deb)
+          if (( ${#appimages[@]} != 1 || ${#debs[@]} != 1 )); then
+            echo "::error::Expected exactly one AppImage and one DEB, found ${#appimages[@]} AppImage(s) and ${#debs[@]} DEB(s)."
+            exit 1
+          fi
+
+          mkdir -p signed
+          cp "${appimages[0]}" "${debs[0]}" signed/
+
+          sign_file() {
+            local file="$1"
+            printf '%s' "${GPG_PASSPHRASE:-}" | gpg --batch --yes \
+              --pinentry-mode loopback \
+              --passphrase-fd 0 \
+              --local-user "$FINGERPRINT" \
+              --armor \
+              --detach-sign \
+              --output "${file}.asc" \
+              "$file"
+            gpg --batch --verify "${file}.asc" "$file"
+          }
+
+          for file in signed/*.AppImage signed/*.deb; do
+            echo "Signing $file"
+            sign_file "$file"
+          done
+
+          shopt -s nullglob
+          signatures=(signed/*.asc)
+          if (( ${#signatures[@]} != 2 )); then
+            echo "::error::Expected two detached signatures, found ${#signatures[@]}."
+            exit 1
+          fi
+
+      - name: Upload signed Linux packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-signed
+          path: signed/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub Release
+    needs: sign
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download signed Linux packages
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-signed
+          path: release-assets
+
+      - name: Verify packages and signatures are present
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(release-assets/*)
+          if (( ${#files[@]} != 4 )); then
+            echo "::error::Expected two packages and two signatures, found ${#files[@]} files."
+            exit 1
+          fi
+          for artifact in release-assets/*.AppImage release-assets/*.deb; do
+            if [[ ! -f "${artifact}.asc" ]]; then
+              echo "::error::Missing detached signature for $artifact."
+              exit 1
+            fi
+          done
+
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; replacing matching assets."
+            gh release upload "$TAG" release-assets/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" release-assets/* \
+              --verify-tag \
+              --title "Vinkup $TAG" \
+              --generate-notes \
+              --repo "$GITHUB_REPOSITORY"
+          fi
