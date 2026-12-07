@@ -772,8 +772,8 @@ The Husky hooks run before a commit is accepted:
   frontend and backend (`tsc -b`), then all unit tests.
 - **commit-msg:** commitlint.
 
-There is no CI pipeline yet, so the hooks are the only automatic gate. Don't skip them with
-`--no-verify`.
+GitHub Actions runs the same checks on every pull request and push to `main`; see
+[CI and desktop releases](ci-cd.md). Don't skip the hooks with `--no-verify`.
 
 ### 11.4 Pull requests
 

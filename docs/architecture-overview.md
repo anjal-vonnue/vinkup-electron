@@ -123,13 +123,13 @@ A single-page React app built with Vite. Plain CSS modules. Monaco is the code e
 
 `main.tsx` installs the mock adapter when `VITE_USE_MOCKS=true`, then renders the app inside `ToastProvider` and `BrowserRouter`. `App.tsx` wraps every route in these layers, outermost first:
 
-| Layer                    | What it does                                                                                                                                     |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `QueryClientProvider`    | Holds the single TanStack Query cache: 30s freshness, 5min garbage collection, one retry, no window-focus refetch, reconnect refetch             |
-| `AuthProvider`           | Calls `GET /auth/me` on load; holds `loading`, `authenticated` or `unauthenticated`; registers the Axios 401 handler; clears the query cache on logout or account switch |
-| `FullscreenGate`         | For signed-in trainees (not mentors), blocks the app until the browser is in fullscreen ("Fullscreen required")                                  |
-| `ActivityProvider`       | For trainees only: counts active, coding and reading time and sends it to the API every 60 seconds and when the page is hidden                   |
-| `WorkspaceSessionProvider` | Holds the active task id and an in-memory workspace snapshot so returning Home restores the open workspace                                      |
+| Layer                      | What it does                                                                                                                                                             |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `QueryClientProvider`      | Holds the single TanStack Query cache: 30s freshness, 5min garbage collection, one retry, no window-focus refetch, reconnect refetch                                     |
+| `AuthProvider`             | Calls `GET /auth/me` on load; holds `loading`, `authenticated` or `unauthenticated`; registers the Axios 401 handler; clears the query cache on logout or account switch |
+| `FullscreenGate`           | For signed-in trainees (not mentors), blocks the app until the browser is in fullscreen ("Fullscreen required")                                                          |
+| `ActivityProvider`         | For trainees only: counts active, coding and reading time and sends it to the API every 60 seconds and when the page is hidden                                           |
+| `WorkspaceSessionProvider` | Holds the active task id and an in-memory workspace snapshot so returning Home restores the open workspace                                                               |
 
 Server data is read with the hooks in `src/hooks/queries/` and written with `src/hooks/mutations/`. Realtime events invalidate only the query keys they affect (`task.reviewed` refreshes the day's tasks/status, `flag.created` refreshes the flags list, and so on); logout, a 401 and an Electron account switch clear the whole cache. The task workspace, autosave, terminals and timers stay in component state.
 
@@ -339,7 +339,8 @@ Husky runs these before a commit is accepted:
 - **pre-commit:** `lint-staged` (ESLint and Prettier on the changed files), then type checks for frontend and backend (`tsc -b`), then all unit tests.
 - **commit-msg:** commitlint with the conventional commit format (`feat:`, `fix:`, `docs:` ...).
 
-There is no CI pipeline yet; the hooks are the only automatic gate.
+GitHub Actions runs the same lint, typecheck and unit-test checks on pull requests and pushes to
+`main`, and version tags build signed Linux packages. See [CI and desktop releases](ci-cd.md).
 
 ### Tests
 
