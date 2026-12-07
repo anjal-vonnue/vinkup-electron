@@ -1,0 +1,83 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: '22'
+
+jobs:
+  build:
+    name: Build Linux packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Check out tagged commit
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate tag and set desktop version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag '$TAG' is not a valid version tag (expected v1.2.3)."
+            exit 1
+          fi
+          npm pkg set version="$VERSION" --workspace desktop
+          echo "Packaging Vinkup $VERSION"
+
+      - name: Build frontend production bundle
+        run: npm run build -w frontend
+
+      - name: Build Electron desktop bundles
+        run: npm run build:desktop
+
+      - name: Package AppImage and DEB
+        working-directory: desktop
+        run: npx --no-install electron-builder --linux
+
+      - name: Verify Linux packages
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          appimages=(desktop/release/*.AppImage)
+          debs=(desktop/release/*.deb)
+          if (( ${#appimages[@]} != 1 || ${#debs[@]} != 1 )); then
+            echo "::error::Expected exactly one AppImage and one DEB, found ${#appimages[@]} AppImage(s) and ${#debs[@]} DEB(s)."
+            exit 1
+          fi
+          printf 'Built artifacts:\n%s\n%s\n' "${appimages[0]}" "${debs[0]}"
+
+      - name: Upload unsigned Linux packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-unsigned
+          path: |
+            desktop/release/*.AppImage
+            desktop/release/*.deb
+          if-no-files-found: error
+          retention-days: 7
