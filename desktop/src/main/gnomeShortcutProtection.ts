@@ -3,6 +3,7 @@ import { readFileSync, unlinkSync } from 'node:fs';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { installGnomeShortcutRecovery } from './gnomeShortcutRecovery.js';
 
 const execFileAsync = promisify(execFile);
 const SHORTCUTS = new Set([
@@ -83,6 +84,11 @@ export class GnomeShortcutProtection {
       this.ready = false;
       throw error;
     }
+  }
+
+  async installRecovery(helperSourcePath: string): Promise<void> {
+    if (!this.supported) return;
+    await installGnomeShortcutRecovery(path.dirname(this.snapshotPath), helperSourcePath);
   }
 
   setTraineeActive(active: boolean): Promise<void> {
