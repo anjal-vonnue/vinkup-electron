@@ -15,6 +15,10 @@ describe('ProfileHeader', () => {
     track: 'JavaScript',
     currentDay: 6,
     totalDays: 12,
+    mentor: {
+      name: 'Maya Menon',
+      email: 'maya.menon@vonnue.com',
+    },
   };
 
   it('renders the trainee name as the page heading', () => {
@@ -42,6 +46,21 @@ describe('ProfileHeader', () => {
     expect(screen.getByText('Day 6 of 12')).toBeInTheDocument();
   });
 
+  it('renders the assigned mentor name and email', () => {
+    render(<ProfileHeader trainee={trainee} />);
+
+    expect(screen.getByText('Assigned Mentor')).toBeInTheDocument();
+    expect(screen.getByText('Maya Menon')).toBeInTheDocument();
+    expect(screen.getByText('maya.menon@vonnue.com')).toBeInTheDocument();
+  });
+
+  it('makes it clear when the trainee has no assigned mentor', () => {
+    render(<ProfileHeader trainee={{ ...trainee, mentor: null }} />);
+
+    expect(screen.getByText('Assigned Mentor')).toBeInTheDocument();
+    expect(screen.getByText('Not assigned')).toBeInTheDocument();
+  });
+
   it('shows the position in the course as a progress bar', () => {
     render(<ProfileHeader trainee={trainee} />);
 
@@ -58,6 +77,7 @@ describe('ProfileHeader', () => {
       track: 'React',
       currentDay: 10,
       totalDays: 12,
+      mentor: null,
     };
 
     render(<ProfileHeader trainee={differentTrainee} />);
