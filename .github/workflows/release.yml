@@ -58,7 +58,7 @@ jobs:
 
       - name: Package AppImage and DEB
         working-directory: desktop
-        run: npx --no-install electron-builder --linux
+        run: npx --no-install electron-builder --linux --publish never
 
       - name: Verify Linux packages
         run: |
