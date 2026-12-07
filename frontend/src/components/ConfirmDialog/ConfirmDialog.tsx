@@ -88,7 +88,8 @@ export default function ConfirmDialog({
             onClick={onConfirm}
             disabled={isConfirming}
           >
-            {confirmLabel}
+            <span>{confirmLabel}</span>
+            {isConfirming && <span className={styles.spinner} aria-hidden="true" />}
           </button>
         </div>
       </div>

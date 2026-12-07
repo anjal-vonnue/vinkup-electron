@@ -53,6 +53,11 @@ describe('ConfirmDialog', () => {
     expect(onCancel).not.toHaveBeenCalled();
   });
 
+  it('renders the supplied confirm label while confirming', () => {
+    renderDialog({ isConfirming: true, confirmLabel: 'Resetting…' });
+    expect(screen.getByRole('button', { name: 'Resetting…' })).toBeDisabled();
+  });
+
   it('shows the error with role alert', () => {
     renderDialog({ error: 'Something went wrong.' });
     expect(screen.getByRole('alert')).toHaveTextContent('Something went wrong.');

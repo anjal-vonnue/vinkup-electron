@@ -251,7 +251,7 @@ export default function SqlRuntime({ task }: SqlRuntimeProps) {
       <ConfirmDialog
         open={isResetOpen}
         title="Reset your database?"
-        confirmLabel="Reset database"
+        confirmLabel={isResetting ? 'Resetting…' : 'Reset database'}
         tone="danger"
         isConfirming={isResetting}
         onConfirm={() => void confirmReset()}

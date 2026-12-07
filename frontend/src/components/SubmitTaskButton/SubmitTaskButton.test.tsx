@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { ComponentProps } from 'react';
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { SaveState } from '../../pages/TaskPage/hooks/useAutosave';
 import SubmitTaskButton from './SubmitTaskButton';
@@ -129,7 +129,8 @@ describe('SubmitTaskButton', () => {
       await Promise.resolve();
     });
 
-    expect(screen.getByRole('button', { name: /submitting/i })).toBeDisabled();
+    const dialog = screen.getByRole('dialog', { hidden: true });
+    expect(within(dialog).getByRole('button', { name: /submitting/i })).toBeDisabled();
     await act(async () => {
       finishSubmit();
       await Promise.resolve();
