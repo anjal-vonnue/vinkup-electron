@@ -33,6 +33,9 @@ export type PostgresEnvironment = {
 /** A setup problem the trainee has to fix. The message is shown in the Result pane. */
 export class PostgresUnavailableError extends Error {}
 
+/** psql itself is missing, so this machine never had any practice database. */
+export class PostgresNotInstalledError extends PostgresUnavailableError {}
+
 /** The PostgreSQL course always uses the local server, from the workspace terminal. */
 const POSTGRES_COURSE = 'postgresql';
 /** One database for the whole PostgreSQL course; day 1 creates it with `createdb`. */
@@ -147,6 +150,48 @@ export async function resolvePostgresEnvironment(
     testUrl: urlFor(testDatabase, base),
     serverVersion,
   };
+}
+
+/**
+ * The databases the practice tasks use: the PostgreSQL course's `support_tickets` and the
+ * Prisma course's `vinkup_prisma`, each with its `_test` database. Same names as the tasks get.
+ */
+export function practiceDatabaseNames(): string[] {
+  return ['postgresql-day-01-t-1', 'prisma-day-01-t-1'].flatMap((taskId) => {
+    const plan = databasePlanFor(taskId);
+    return [plan.database, plan.testDatabase];
+  });
+}
+
+/**
+ * Logout: drops the practice databases, so the next person to sign in starts clean.
+ * They come back exactly like on a new machine: `resolvePostgresEnvironment` creates them
+ * when a task needs them, and PostgreSQL day 1 has the trainee run `createdb`.
+ * A database named in VINKUP_DATABASE_URL is a developer setting and is never dropped.
+ * Returns false when psql is not installed (then no practice database can exist).
+ */
+export async function dropPracticeDatabases(
+  pathValue: string,
+  databases: string[] = practiceDatabaseNames()
+): Promise<boolean> {
+  const maintenance = urlFor(MAINTENANCE_DATABASE, baseUrlFor());
+  try {
+    await verifyServer(maintenance, pathValue);
+  } catch (error) {
+    if (error instanceof PostgresNotInstalledError) return false;
+    throw error; // e.g. the server is stopped: the databases may still exist
+  }
+
+  for (const database of databases) {
+    if (!/^[A-Za-z0-9_]+$/.test(database)) throw new Error(`Invalid database name "${database}".`);
+    // FORCE also ends connections a task left open (PostgreSQL 13+; the app needs 16).
+    await runPsql(
+      maintenance,
+      ['-v', 'ON_ERROR_STOP=1', '-c', `DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`],
+      pathValue
+    );
+  }
+  return true;
 }
 
 async function verifyServer(maintenanceUrl: string, pathValue: string): Promise<string> {
@@ -354,7 +399,7 @@ function resetFailure(database: string, action: 'drop', error: unknown): Postgre
 function describeFailure(error: unknown): PostgresUnavailableError {
   const record = error as { code?: string; stderr?: string; message?: string };
   if (record.code === 'ENOENT') {
-    return new PostgresUnavailableError(
+    return new PostgresNotInstalledError(
       'PostgreSQL was not found on this machine. Install PostgreSQL 16 or newer, start it, then reopen the task.'
     );
   }

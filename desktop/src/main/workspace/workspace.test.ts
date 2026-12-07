@@ -382,6 +382,34 @@ describe('WorkspaceManager', () => {
     await expect(readFile(path.join(root, 'index.html'), 'utf8')).rejects.toThrow();
   });
 
+  it('deleteAll closes open workspaces and removes everything, preserved databases too', async () => {
+    const baseDir = await temporaryRoot();
+    const manager = new WorkspaceManager({
+      baseDir,
+      emitEvent: () => undefined,
+      emitTerminalData: () => undefined,
+      emitTerminalExit: () => undefined,
+    });
+
+    // A task closed earlier: its database is preserved for the next visit.
+    await manager.open({ taskId: 'task_old', files: { 'index.html': 'old' } });
+    await mkdir(path.join(baseDir, 'task_old', '.vinkup', 'db'), { recursive: true });
+    await writeFile(path.join(baseDir, 'task_old', '.vinkup', 'db', 'data'), 'previous student');
+    await manager.close('task_old');
+    expect((await stat(path.join(baseDir, 'task_old.preserved'))).isDirectory()).toBe(true);
+
+    // A task that is still open.
+    await manager.open({ taskId: 'task_open', files: { 'index.html': 'open' } });
+    const closeAll = vi.spyOn(manager, 'closeAll');
+
+    await manager.deleteAll();
+
+    expect(closeAll).toHaveBeenCalledOnce();
+    await expect(stat(baseDir)).rejects.toThrow();
+    // The closed session can't be used any more.
+    await expect(manager.sync('task_open', { 'index.html': 'x' })).rejects.toThrow();
+  });
+
   it('reuses npm-installed dependencies after the workspace session is recreated', async () => {
     const baseDir = await temporaryRoot();
     const events: WorkspaceEvent[] = [];

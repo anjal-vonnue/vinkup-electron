@@ -9,12 +9,18 @@ import {
 } from 'react';
 import type { WorkspaceState } from '../types/workspaceTypes';
 import { getWorkspaceApi } from '../runtimes/local/localWorkspace';
+import { AuthContext } from './AuthContext';
 
 type WorkspaceSession = {
   taskId: string;
   /** In-memory workspace state, including edits that have not reached the server yet. */
   state: WorkspaceState;
+  /** Who was signed in: the snapshot is never given to anyone else. */
+  userId: string | null;
 };
+
+/** Saves the open editor to the server; resolves false when the save failed. */
+type SaveWorkspace = () => Promise<boolean>;
 
 type WorkspaceSessionContextValue = {
   /** The task whose workspace should be restored when the trainee comes back Home. */
@@ -25,6 +31,10 @@ type WorkspaceSessionContextValue = {
   restoreWorkspace: (taskId: string) => WorkspaceState | null;
   /** Explicitly ends the session (workspace Home button / Back to tasks). */
   exitWorkspace: () => void;
+  /** The open task workspace offers its save here (e.g. for logout). Returns an unregister. */
+  registerSave: (save: SaveWorkspace) => () => void;
+  /** Saves the open editor now. True when there was nothing to save or the save worked. */
+  saveWorkspace: SaveWorkspace;
 };
 
 const WorkspaceSessionContext = createContext<WorkspaceSessionContextValue>({
@@ -32,6 +42,8 @@ const WorkspaceSessionContext = createContext<WorkspaceSessionContextValue>({
   rememberWorkspace: () => {},
   restoreWorkspace: () => null,
   exitWorkspace: () => {},
+  registerSave: () => () => {},
+  saveWorkspace: () => Promise.resolve(true),
 });
 
 /**
@@ -43,7 +55,10 @@ const WorkspaceSessionContext = createContext<WorkspaceSessionContextValue>({
  */
 export function WorkspaceSessionProvider({ children }: { children: ReactNode }) {
   const sessionRef = useRef<WorkspaceSession | null>(null);
-  const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
+  const saveRef = useRef<SaveWorkspace | null>(null);
+  const [active, setActive] = useState<{ taskId: string; userId: string | null } | null>(null);
+  // Read directly (not useAuth), so this provider also works without an AuthProvider.
+  const userId = useContext(AuthContext)?.user?.id ?? null;
 
   const closeDesktopWorkspace = useCallback((taskId: string) => {
     const api = getWorkspaceApi();
@@ -56,27 +71,50 @@ export function WorkspaceSessionProvider({ children }: { children: ReactNode }) 
     (taskId: string, state: WorkspaceState) => {
       const previous = sessionRef.current?.taskId;
       if (previous && previous !== taskId) closeDesktopWorkspace(previous);
-      sessionRef.current = { taskId, state };
-      setActiveTaskId((current) => (current === taskId ? current : taskId));
+      sessionRef.current = { taskId, state, userId };
+      setActive((current) =>
+        current?.taskId === taskId && current.userId === userId ? current : { taskId, userId }
+      );
     },
-    [closeDesktopWorkspace]
+    [closeDesktopWorkspace, userId]
   );
 
+  // Only for the same person: after a logout, the next one must never get this code.
   const restoreWorkspace = useCallback(
-    (taskId: string) => (sessionRef.current?.taskId === taskId ? sessionRef.current.state : null),
-    []
+    (taskId: string) => {
+      const session = sessionRef.current;
+      return session?.taskId === taskId && session.userId === userId ? session.state : null;
+    },
+    [userId]
   );
 
   const exitWorkspace = useCallback(() => {
     const previous = sessionRef.current?.taskId;
     sessionRef.current = null;
-    setActiveTaskId(null);
+    setActive(null);
     if (previous) closeDesktopWorkspace(previous);
   }, [closeDesktopWorkspace]);
 
+  const registerSave = useCallback((save: SaveWorkspace) => {
+    saveRef.current = save;
+    return () => {
+      if (saveRef.current === save) saveRef.current = null;
+    };
+  }, []);
+
+  const saveWorkspace = useCallback(() => saveRef.current?.() ?? Promise.resolve(true), []);
+
+  const activeTaskId = active?.userId === userId ? active.taskId : null;
   const value = useMemo(
-    () => ({ activeTaskId, rememberWorkspace, restoreWorkspace, exitWorkspace }),
-    [activeTaskId, rememberWorkspace, restoreWorkspace, exitWorkspace]
+    () => ({
+      activeTaskId,
+      rememberWorkspace,
+      restoreWorkspace,
+      exitWorkspace,
+      registerSave,
+      saveWorkspace,
+    }),
+    [activeTaskId, rememberWorkspace, restoreWorkspace, exitWorkspace, registerSave, saveWorkspace]
   );
 
   return (
