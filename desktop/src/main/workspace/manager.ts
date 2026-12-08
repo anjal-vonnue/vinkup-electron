@@ -43,6 +43,8 @@ import {
 import { openTerminal, type TerminalProcess } from './pty';
 import {
   applySetupSql,
+  dropCheckpointDatabases,
+  isCheckpointWorkspace,
   requiresPostgres,
   resetPostgresDatabase,
   resolvePostgresEnvironment,
@@ -175,6 +177,9 @@ export class WorkspaceManager {
   private readonly sessions = new Map<string, WorkspaceSession>();
   /** Opens that have not created their session yet, so cleanup cannot remove their cache. */
   private readonly opening = new Map<string, number>();
+  /** Finalized checkpoint workspaces cannot be reopened during this app session. */
+  private readonly cleanedCheckpointWorkspaces = new Set<string>();
+  private readonly cleaningCheckpointWorkspaces = new Set<string>();
   /** Closes still removing their folder, so a second close waits instead of skipping it. */
   private readonly closing = new Map<string, Promise<void>>();
   /** Serializes lifecycle work per task so open/close races cannot leak folders. */
@@ -195,7 +200,12 @@ export class WorkspaceManager {
 
   /** Task ids whose workspace folder or cache must survive a dependency cache sweep. */
   activeTaskIds(): Set<string> {
-    return new Set([...this.sessions.keys(), ...this.opening.keys(), ...this.closing.keys()]);
+    return new Set([
+      ...this.sessions.keys(),
+      ...this.opening.keys(),
+      ...this.cleaningCheckpointWorkspaces,
+      ...this.closing.keys(),
+    ]);
   }
 
   private beginOpening(taskId: string): void {
@@ -221,9 +231,15 @@ export class WorkspaceManager {
 
   async open(input: WorkspaceOpenInput): Promise<WorkspaceOpenResult> {
     const taskId = assertTaskId(input.taskId);
+    if (this.cleanedCheckpointWorkspaces.has(taskId)) {
+      throw new Error('This checkpoint workspace has already been finalized.');
+    }
     this.beginOpening(taskId);
     try {
       return await this.exclusive(taskId, async () => {
+        if (this.cleanedCheckpointWorkspaces.has(taskId)) {
+          throw new Error('This checkpoint workspace has already been finalized.');
+        }
         const existing = this.sessions.get(taskId);
         if (existing) {
           await writeWorkspaceFiles(existing.root, input.files, existing.written);
@@ -421,12 +437,12 @@ export class WorkspaceManager {
     const inFlight = this.closing.get(taskId);
     if (inFlight) return inFlight;
 
-    const session = this.sessions.get(taskId);
-    if (!session) return;
-
-    // Drop the session first so nothing can use it while the folder is removed.
-    this.sessions.delete(taskId);
     const work = this.exclusive(taskId, async () => {
+      const session = this.sessions.get(taskId);
+      if (!session) return;
+
+      // Drop the session first so nothing can use it while the folder is removed.
+      this.sessions.delete(taskId);
       await this.disposeSession(session);
       // fs.rm would only unlink the link, but detach makes the intent explicit
       // and works for Windows junctions too. The cache itself is never removed.
@@ -437,9 +453,72 @@ export class WorkspaceManager {
     return work;
   }
 
+  async cleanupCheckpointWorkspace(
+    taskIdValue: unknown,
+    requiresPostgresDatabase: boolean
+  ): Promise<boolean> {
+    const taskId = assertTaskId(taskIdValue);
+    if (!isCheckpointWorkspace(taskId)) throw new Error('Invalid checkpoint workspace id.');
+
+    this.cleanedCheckpointWorkspaces.add(taskId);
+    this.cleaningCheckpointWorkspaces.add(taskId);
+    try {
+      return await this.exclusive(taskId, async () => {
+        const session = this.sessions.get(taskId);
+        this.sessions.delete(taskId);
+        const root = session?.root ?? path.resolve(this.callbacks.baseDir, taskId);
+        const cleanupErrors: unknown[] = [];
+
+        if (session) {
+          try {
+            await this.disposeSession(session);
+          } catch (error) {
+            cleanupErrors.push(error);
+          }
+        }
+
+        try {
+          await this.dependencyCache.detach(taskId, root);
+        } catch (error) {
+          cleanupErrors.push(error);
+        }
+
+        try {
+          await cleanupWorkspace(root);
+        } catch (error) {
+          cleanupErrors.push(error);
+        }
+
+        try {
+          await rm(`${root}.preserved`, { recursive: true, force: true });
+        } catch (error) {
+          cleanupErrors.push(error);
+        }
+
+        let databaseRemoved = true;
+        if (requiresPostgresDatabase) {
+          try {
+            const host = await resolveHostEnvironment();
+            databaseRemoved = await dropCheckpointDatabases(taskId, host.path);
+          } catch (error) {
+            cleanupErrors.push(error);
+          }
+        }
+
+        if (cleanupErrors.length === 1) throw cleanupErrors[0];
+        if (cleanupErrors.length > 1) {
+          throw new AggregateError(cleanupErrors, 'Checkpoint workspace cleanup was incomplete.');
+        }
+        return databaseRemoved;
+      });
+    } finally {
+      this.cleaningCheckpointWorkspaces.delete(taskId);
+    }
+  }
+
   async closeAll(): Promise<void> {
     // Include closes already running: quitting must wait for those folders too.
-    const ids = new Set([...this.sessions.keys(), ...this.closing.keys()]);
+    const ids = new Set([...this.sessions.keys(), ...this.opening.keys(), ...this.closing.keys()]);
     await Promise.allSettled([...ids].map((taskId) => this.close(taskId)));
   }
 

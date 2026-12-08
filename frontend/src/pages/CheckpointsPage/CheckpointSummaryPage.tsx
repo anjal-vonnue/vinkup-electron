@@ -19,10 +19,15 @@ import {
 import Header from '../../components/Header';
 import LoaderOverlay from '../../components/Common/LoadingState';
 import { ErrorState } from '../../components/Common/ErrorState';
+import { useToast } from '../../components/Toast';
 import { formatIstDateTime } from '../../lib/formatDateTime';
 import { getCheckpointAttempt, getCheckpointResult, getMyCheckpoint } from '../../api/checkpoints';
 import { ApiError } from '../../api/errors';
 import { checkpointQuestionTypeLabel, submissionReasonLabel } from './checkpointUi';
+import {
+  cleanupCheckpointWorkspaces,
+  reportCheckpointWorkspaceCleanup,
+} from './checkpointWorkspaceCleanup';
 import WorkspaceFilesViewer from './WorkspaceFilesViewer';
 import { useCheckpointRefreshAt } from './useCheckpointRefreshAt';
 import styles from './Checkpoints.module.css';
@@ -30,6 +35,7 @@ import styles from './Checkpoints.module.css';
 export default function CheckpointSummaryPage() {
   const { attemptId } = useParams<{ attemptId: string }>();
   const navigate = useNavigate();
+  const toast = useToast();
 
   const [attempt, setAttempt] = useState<TraineeCheckpointAttempt | null>(null);
   const [checkpointDetail, setCheckpointDetail] = useState<TraineeCheckpointDetail | null>(null);
@@ -47,13 +53,16 @@ export default function CheckpointSummaryPage() {
     let cancelled = false;
 
     getCheckpointAttempt(attemptId)
-      .then((loaded) => {
+      .then(async (loaded) => {
         if (cancelled) return;
         setError(null);
         if (loaded.status === 'IN_PROGRESS') {
           void navigate(`/checkpoints/attempts/${loaded.id}`, { replace: true });
           return;
         }
+        const cleanup = await cleanupCheckpointWorkspaces(loaded);
+        if (cancelled) return;
+        reportCheckpointWorkspaceCleanup(cleanup, toast);
         setAttempt(loaded);
 
         return getCheckpointResult(attemptId)
@@ -85,7 +94,7 @@ export default function CheckpointSummaryPage() {
     return () => {
       cancelled = true;
     };
-  }, [attemptId, navigate, reloadKey]);
+  }, [attemptId, navigate, reloadKey, toast]);
 
   // A multi-attempt checkpoint stays open after submitting, so the summary needs
   // the checkpoint state to offer the next attempt and keep the header locked.

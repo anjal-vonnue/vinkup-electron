@@ -661,6 +661,49 @@ describe('WorkspaceManager', () => {
     }
   }, 30_000);
 
+  it('removes a finalized checkpoint workspace and its dedicated PostgreSQL databases', async () => {
+    if (!postgresReachable()) return;
+    const configuredDatabase = baseUrlFor().pathname.replace(/^\//, '');
+    if (configuredDatabase && configuredDatabase !== 'postgres') return;
+    const baseDir = await temporaryRoot();
+    const manager = new WorkspaceManager({
+      baseDir,
+      emitEvent: () => undefined,
+      emitTerminalData: () => undefined,
+      emitTerminalExit: () => undefined,
+    });
+    const taskId = 'cp-a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11-q2';
+    const database = databaseNameFor(taskId);
+    const root = path.join(baseDir, taskId);
+    dropDatabases(taskId);
+
+    try {
+      await manager.open({
+        taskId,
+        files: { 'answer.sql': 'select 1;' },
+        requiresPostgres: true,
+        setupSql: 'create table checkpoint_rows (id int);',
+      });
+      await writeFile(path.join(root, 'generated.txt'), 'checkpoint file');
+
+      await expect(manager.cleanupCheckpointWorkspace(taskId, true)).resolves.toBe(true);
+
+      await expect(stat(root)).rejects.toThrow();
+      expect(
+        queryDatabase(
+          'postgres',
+          `select count(*) from pg_database where datname in ('${database}', '${database}_test')`
+        )
+      ).toBe('0');
+      await expect(
+        manager.open({ taskId, files: { 'answer.sql': 'select 2;' }, requiresPostgres: true })
+      ).rejects.toThrow(/already been finalized/);
+    } finally {
+      await manager.close(taskId);
+      dropDatabases(taskId);
+    }
+  }, 30_000);
+
   it('reports the PostgreSQL database name for a task that uses one', async () => {
     if (!postgresReachable()) return;
     const baseDir = await temporaryRoot();

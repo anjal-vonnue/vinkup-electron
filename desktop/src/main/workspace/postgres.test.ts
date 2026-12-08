@@ -1,12 +1,14 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   PostgresUnavailableError,
   assertResettableDatabase,
   baseUrlFor,
   databaseNameFor,
   databasePlanFor,
+  dropCheckpointDatabases,
   dropPracticeDatabases,
+  isCheckpointWorkspace,
   practiceDatabaseNames,
   requiresPostgres,
   resetPostgresDatabase,
@@ -124,6 +126,31 @@ describe('databasePlanFor', () => {
       testDatabase: 'vinkup_prisma_test',
       create: true,
     });
+  });
+});
+
+describe('checkpoint database cleanup', () => {
+  const taskId = 'cp-a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11-q2';
+
+  it('only accepts generated UUID-scoped checkpoint workspace ids', () => {
+    expect(isCheckpointWorkspace(taskId)).toBe(true);
+    expect(isCheckpointWorkspace('prisma-day-01-t-1')).toBe(false);
+    expect(isCheckpointWorkspace('cp-user-data-q2')).toBe(false);
+  });
+
+  it('does not drop a custom configured database', async () => {
+    vi.stubEnv('VINKUP_DATABASE_URL', 'postgresql://user:password@localhost/shared_db');
+    try {
+      await expect(dropCheckpointDatabases(taskId, '/nonexistent')).resolves.toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('rejects ids that are not checkpoint workspace ids', async () => {
+    await expect(
+      dropCheckpointDatabases('prisma-day-01-t-1', process.env.PATH ?? '')
+    ).rejects.toThrow(/Invalid checkpoint workspace id/);
   });
 });
 
