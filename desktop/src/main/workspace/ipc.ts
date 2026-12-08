@@ -92,6 +92,14 @@ export function registerWorkspaceIpc({ manager, assertTrustedSender }: Workspace
     await manager.close(taskId);
   });
 
+  ipcMain.handle(
+    'workspace:cleanup-checkpoint',
+    (event, taskId: unknown, requiresPostgresDatabase: unknown) => {
+      assertTrustedSender(event);
+      return manager.cleanupCheckpointWorkspace(taskId, requiresPostgresDatabase === true);
+    }
+  );
+
   ipcMain.handle('workspace:reset-database', (event, taskId: unknown) => {
     assertTrustedSender(event);
     return manager.resetDatabase(taskId);

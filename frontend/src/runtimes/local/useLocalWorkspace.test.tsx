@@ -33,6 +33,7 @@ beforeEach(() => {
     sync: vi.fn(() => Promise.resolve()),
     reload: vi.fn(() => Promise.resolve({})),
     close: close as unknown as WorkspaceApi['close'],
+    cleanupCheckpointWorkspace: vi.fn(() => Promise.resolve(true)),
     resetDatabase: vi.fn(() => Promise.resolve({ database: 'support_tickets' })),
     getEnvironment: vi.fn(() => Promise.resolve({ nodeVersion: '24.0.0', error: null })),
     onEvent: () => () => undefined,

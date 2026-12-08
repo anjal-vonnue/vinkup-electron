@@ -87,6 +87,41 @@ export function databasePlanFor(taskId: string): PostgresPlan {
   };
 }
 
+/** Checkpoint workspaces use a UUID-scoped id and own their generated databases. */
+export function isCheckpointWorkspace(taskId: string): boolean {
+  return /^cp-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-q\d+$/i.test(taskId);
+}
+
+/**
+ * Drops only a checkpoint's generated databases. A database selected by
+ * VINKUP_DATABASE_URL may be shared or user-managed, so it is never removed.
+ * Returns false when that custom database is intentionally retained.
+ */
+export async function dropCheckpointDatabases(taskId: string, pathValue: string): Promise<boolean> {
+  if (!isCheckpointWorkspace(taskId)) throw new Error('Invalid checkpoint workspace id.');
+
+  const base = baseUrlFor();
+  const configuredName = base.pathname.replace(/^\//, '');
+  if (
+    configuredName !== '' &&
+    configuredName !== MAINTENANCE_DATABASE &&
+    /^[A-Za-z0-9_]+$/.test(configuredName)
+  ) {
+    return false;
+  }
+
+  const plan = databasePlanFor(taskId);
+  assertResettableDatabase(plan.testDatabase);
+  assertResettableDatabase(plan.database);
+
+  const maintenance = urlFor(MAINTENANCE_DATABASE, base);
+  const serverVersion = await verifyServer(maintenance, pathValue);
+  for (const database of [plan.testDatabase, plan.database]) {
+    await dropDatabase(maintenance, database, serverVersion, pathValue);
+  }
+  return true;
+}
+
 /**
  * The connection URL the task's processes get. Without VINKUP_DATABASE_URL it uses
  * the local server over its Unix socket, where PostgreSQL's peer authentication

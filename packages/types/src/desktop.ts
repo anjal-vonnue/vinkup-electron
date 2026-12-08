@@ -186,6 +186,11 @@ export interface WorkspaceApi {
   /** Reads every editable text file back from disk. */
   reload: (taskId: string) => Promise<Record<string, string>>;
   close: (taskId: string) => Promise<void>;
+  /** Removes a finalized checkpoint workspace and its isolated PostgreSQL databases. */
+  cleanupCheckpointWorkspace: (
+    taskId: string,
+    requiresPostgresDatabase: boolean
+  ) => Promise<boolean>;
   /** Drops and recreates the task's PostgreSQL database, then reapplies its setup SQL. */
   resetDatabase: (taskId: string) => Promise<WorkspaceDatabaseResetResult>;
   getEnvironment: () => Promise<WorkspaceEnvironment>;

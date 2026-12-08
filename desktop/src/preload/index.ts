@@ -118,6 +118,12 @@ const api: DesktopApi = {
     reload: (taskId: string) =>
       ipcRenderer.invoke('workspace:reload', taskId) as Promise<Record<string, string>>,
     close: (taskId: string) => ipcRenderer.invoke('workspace:close', taskId) as Promise<void>,
+    cleanupCheckpointWorkspace: (taskId: string, requiresPostgresDatabase: boolean) =>
+      ipcRenderer.invoke(
+        'workspace:cleanup-checkpoint',
+        taskId,
+        requiresPostgresDatabase
+      ) as Promise<boolean>,
     resetDatabase: (taskId: string) =>
       ipcRenderer.invoke(
         'workspace:reset-database',

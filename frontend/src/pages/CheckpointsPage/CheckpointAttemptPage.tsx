@@ -26,6 +26,10 @@ import { isAnswerProvided } from './answerUtils';
 import { useAttemptCountdown } from './useAttemptCountdown';
 import { useCheckpointAutosave, type AnswerSaveSummary } from './useCheckpointAutosave';
 import { checkpointWorkspaceId } from './practicalWorkspaceFiles';
+import {
+  cleanupCheckpointWorkspaces,
+  reportCheckpointWorkspaceCleanup,
+} from './checkpointWorkspaceCleanup';
 import { lockedMessage } from './checkpointUi';
 import styles from './CheckpointAttemptPage.module.css';
 
@@ -105,16 +109,23 @@ function AttemptWorkspace({ attempt }: { attempt: TraineeCheckpointAttempt }) {
   const [fileError, setFileError] = useState<string | null>(null);
 
   const submitInFlightRef = useRef(false);
+  const summaryTransitionStartedRef = useRef(false);
 
-  const goToSummary = useCallback(() => {
+  const goToSummary = useCallback(async () => {
+    if (summaryTransitionStartedRef.current) return;
+    summaryTransitionStartedRef.current = true;
+    const cleanup = await cleanupCheckpointWorkspaces(attempt);
+    reportCheckpointWorkspaceCleanup(cleanup, toast);
     void navigate(summaryPath, { replace: true });
-  }, [navigate, summaryPath]);
+  }, [attempt, navigate, summaryPath, toast]);
 
   const autosave = useCheckpointAutosave({
     attemptId: attempt.id,
     initialAnswers: attempt.answers,
     locked,
-    onFinalized: goToSummary,
+    onFinalized: () => {
+      void goToSummary();
+    },
   });
 
   const flushAllRef = useRef(autosave.flushAll);
@@ -143,7 +154,7 @@ function AttemptWorkspace({ attempt }: { attempt: TraineeCheckpointAttempt }) {
         setExpiredSubmit(source === 'expired');
         setLocked(true);
         await submitCheckpointAttempt(attempt.id);
-        goToSummary();
+        await goToSummary();
       } catch (error) {
         const apiError = error instanceof ApiError ? error : null;
         if (
@@ -151,7 +162,7 @@ function AttemptWorkspace({ attempt }: { attempt: TraineeCheckpointAttempt }) {
           (apiError.code === 'CHECKPOINT_ATTEMPT_FINALIZED' ||
             apiError.code === 'CHECKPOINT_EXPIRED')
         ) {
-          goToSummary();
+          await goToSummary();
           return;
         }
         setSubmitError(apiError?.message ?? 'Could not submit the attempt. Please try again.');
@@ -176,7 +187,9 @@ function AttemptWorkspace({ attempt }: { attempt: TraineeCheckpointAttempt }) {
     remainingSeconds: attempt.remainingSeconds,
     enabled: !locked && !submitting,
     onExpire: handleExpire,
-    onAlreadySubmitted: goToSummary,
+    onAlreadySubmitted: () => {
+      void goToSummary();
+    },
   });
 
   // Time-left reminders surface as toasts so they don't push the workspace down.
@@ -523,6 +536,7 @@ function AttemptWorkspace({ attempt }: { attempt: TraineeCheckpointAttempt }) {
 export default function CheckpointAttemptPage() {
   const { attemptId } = useParams<{ attemptId: string }>();
   const navigate = useNavigate();
+  const toast = useToast();
 
   const [attempt, setAttempt] = useState<TraineeCheckpointAttempt | null>(null);
   const [error, setError] = useState<Error | null>(null);
@@ -532,10 +546,13 @@ export default function CheckpointAttemptPage() {
     if (!attemptId) return;
     let cancelled = false;
     getCheckpointAttempt(attemptId)
-      .then((loaded) => {
+      .then(async (loaded) => {
         if (cancelled) return;
         setError(null);
         if (loaded.status === 'SUBMITTED') {
+          const cleanup = await cleanupCheckpointWorkspaces(loaded);
+          if (cancelled) return;
+          reportCheckpointWorkspaceCleanup(cleanup, toast);
           void navigate(`/checkpoints/attempts/${loaded.id}/summary`, { replace: true });
           return;
         }
@@ -548,7 +565,7 @@ export default function CheckpointAttemptPage() {
     return () => {
       cancelled = true;
     };
-  }, [attemptId, navigate, reloadKey]);
+  }, [attemptId, navigate, reloadKey, toast]);
 
   if (error) {
     return (

@@ -1,10 +1,17 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
-import type { TraineeCheckpointAttempt, TraineeCheckpointDetail } from '@itp/types';
+import type {
+  CheckpointQuestion,
+  DesktopApi,
+  TraineeCheckpointAttempt,
+  TraineeCheckpointDetail,
+  WorkspaceApi,
+} from '@itp/types';
 import CheckpointSummaryPage from './CheckpointSummaryPage';
 import { getCheckpointAttempt, getCheckpointResult, getMyCheckpoint } from '../../api/checkpoints';
 import { ApiError } from '../../api/errors';
+import { ToastProvider } from '../../components/Toast';
 
 vi.mock('../../api/checkpoints', () => ({
   getCheckpointAttempt: vi.fn(),
@@ -40,6 +47,22 @@ const submittedAttempt: TraineeCheckpointAttempt = {
   result: null,
 };
 
+const submittedPracticalQuestion: CheckpointQuestion = {
+  id: 'q1',
+  orderIndex: 1,
+  title: 'Database task',
+  promptMarkdown: '',
+  type: 'PRACTICAL',
+  marks: 1,
+  options: null,
+  correctOption: null,
+  codeLanguage: null,
+  runtime: 'sql',
+  runCommand: null,
+  setupSql: null,
+  starterFiles: null,
+};
+
 function checkpointDetail(overrides: Partial<TraineeCheckpointDetail>): TraineeCheckpointDetail {
   return {
     id: 'c1',
@@ -67,14 +90,16 @@ function checkpointDetail(overrides: Partial<TraineeCheckpointDetail>): TraineeC
 
 function renderSummary() {
   return render(
-    <MemoryRouter initialEntries={['/checkpoints/attempts/a1/summary']}>
-      <Routes>
-        <Route
-          path="/checkpoints/attempts/:attemptId/summary"
-          element={<CheckpointSummaryPage />}
-        />
-      </Routes>
-    </MemoryRouter>
+    <ToastProvider>
+      <MemoryRouter initialEntries={['/checkpoints/attempts/a1/summary']}>
+        <Routes>
+          <Route
+            path="/checkpoints/attempts/:attemptId/summary"
+            element={<CheckpointSummaryPage />}
+          />
+        </Routes>
+      </MemoryRouter>
+    </ToastProvider>
   );
 }
 
@@ -87,10 +112,28 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  delete (window as { desktop?: DesktopApi }).desktop;
   vi.clearAllMocks();
 });
 
 describe('CheckpointSummaryPage', () => {
+  it('cleans local resources when reopening a submitted practical attempt', async () => {
+    const cleanupCheckpointWorkspace = vi.fn(() => Promise.resolve(true));
+    window.desktop = {
+      workspace: { cleanupCheckpointWorkspace } as unknown as WorkspaceApi,
+    } as unknown as DesktopApi;
+    vi.mocked(getCheckpointAttempt).mockResolvedValue({
+      ...submittedAttempt,
+      questions: [submittedPracticalQuestion],
+    });
+    vi.mocked(getMyCheckpoint).mockResolvedValue(checkpointDetail({ canStart: false }));
+
+    renderSummary();
+
+    expect(await screen.findByText(/Attempt 1 submitted/i)).toBeInTheDocument();
+    expect(cleanupCheckpointWorkspace).toHaveBeenCalledExactlyOnceWith('cp-a1-q1', true);
+  });
+
   it('offers the next attempt and keeps the header locked while the window is open', async () => {
     vi.mocked(getMyCheckpoint).mockResolvedValue(checkpointDetail({ canStart: true }));
 

@@ -178,6 +178,7 @@ beforeEach(() => {
     sync: vi.fn(() => Promise.resolve()),
     reload: vi.fn(() => Promise.resolve({})),
     close: vi.fn(() => Promise.resolve()),
+    cleanupCheckpointWorkspace: vi.fn(() => Promise.resolve(true)),
     resetDatabase: vi.fn(() => Promise.resolve({ database: 'support_tickets' })),
     getEnvironment: vi.fn(() =>
       Promise.resolve({
