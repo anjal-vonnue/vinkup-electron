@@ -5,6 +5,8 @@ import styles from './ViewToggleGroup.module.css';
 type ViewToggleGroupProps = {
   visiblePanes: Record<PaneId, boolean>;
   onToggle: (pane: PaneId) => void;
+  /** Panes this workspace actually offers. Defaults to all three. */
+  panes?: PaneId[];
 };
 
 const TOGGLES: { pane: PaneId; label: string; Icon: LucideIcon }[] = [
@@ -13,12 +15,19 @@ const TOGGLES: { pane: PaneId; label: string; Icon: LucideIcon }[] = [
   { pane: 'result', label: 'Result', Icon: SquareTerminal },
 ];
 
-export default function ViewToggleGroup({ visiblePanes, onToggle }: ViewToggleGroupProps) {
-  const visibleCount = TOGGLES.filter(({ pane }) => visiblePanes[pane]).length;
+const ALL_PANES: PaneId[] = TOGGLES.map(({ pane }) => pane);
+
+export default function ViewToggleGroup({
+  visiblePanes,
+  onToggle,
+  panes = ALL_PANES,
+}: ViewToggleGroupProps) {
+  const offered = TOGGLES.filter(({ pane }) => panes.includes(pane));
+  const visibleCount = offered.filter(({ pane }) => visiblePanes[pane]).length;
 
   return (
     <div role="group" aria-label="Visible panels" className={styles.group}>
-      {TOGGLES.map(({ pane, label, Icon }) => {
+      {offered.map(({ pane, label, Icon }) => {
         const isPressed = visiblePanes[pane];
         const isOnlyVisible = isPressed && visibleCount === 1;
 

@@ -1258,11 +1258,14 @@ from `req.user.id`; no mentor id is accepted from the client. Trainees and manag
   "isStarterCode": false,
   "files": [{ "path": "index.html", "content": "<!doctype html>…" }],
   "codeUpdatedAt": "2026-09-29T10:40:12.000Z",
-  "lastSubmittedAt": "2026-09-29T10:41:03.000Z"
+  "lastSubmittedAt": "2026-09-29T10:41:03.000Z",
+  "runtime": "browser",
+  "runCommand": null,
+  "setupSql": null
 }
 ```
 
-`isStarterCode: true` and `status: "not_started"` mean the trainee never saved this task; `files` are then the task's starter files. `reviewStatus: null` means the submission has never been reviewed.
+`isStarterCode: true` and `status: "not_started"` mean the trainee never saved this task; `files` are then the task's starter files. `reviewStatus: null` means the submission has never been reviewed. `runtime`, `runCommand` and `setupSql` mirror `GET /api/tasks/:taskId` so the mentor can run the submitted snapshot in a workspace of its own.
 
 - **Errors:** 400; 401; 403; 404 `"Trainee not found."` / `"Task not found."`.
 

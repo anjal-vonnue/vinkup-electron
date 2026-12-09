@@ -280,6 +280,9 @@ describe('AdminTaskList', () => {
       codeUpdatedAt: '2026-10-02T12:12:00.000Z',
       lastSubmittedAt: '2026-10-02T12:12:00.000Z',
       timeSpentSeconds: 0,
+      runtime: 'browser',
+      runCommand: null,
+      setupSql: null,
     });
     renderList({ taskList: mixedTasks });
 
@@ -323,6 +326,9 @@ describe('AdminTaskList', () => {
         files: [{ path: 'index.html', content: taskId }],
         codeUpdatedAt: '2026-10-01T12:12:00.000Z',
         lastSubmittedAt: '2026-10-01T12:12:00.000Z',
+        runtime: 'browser',
+        runCommand: null,
+        setupSql: null,
       })
     );
     renderList({ taskList: mixedTasks });
@@ -357,6 +363,9 @@ describe('AdminTaskList', () => {
         codeUpdatedAt: '2026-10-01T12:12:00.000Z',
         lastSubmittedAt: '2026-10-01T12:12:00.000Z',
         timeSpentSeconds: 0,
+        runtime: 'browser',
+        runCommand: null,
+        setupSql: null,
       })
     );
     renderList({ taskList: mixedTasks });

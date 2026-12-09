@@ -53,4 +53,18 @@ describe('ViewToggleGroup', () => {
     await user.click(codeButton);
     expect(onToggle).not.toHaveBeenCalled();
   });
+
+  it('offers only the panes a workspace actually has', () => {
+    render(
+      <ViewToggleGroup
+        visiblePanes={{ sidebar: false, code: true, result: true }}
+        onToggle={vi.fn()}
+        panes={['code', 'result']}
+      />
+    );
+
+    expect(screen.queryByRole('button', { name: /instructions/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /code/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /result/i })).toBeInTheDocument();
+  });
 });

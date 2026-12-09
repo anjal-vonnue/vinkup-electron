@@ -1,10 +1,11 @@
 import { lazy, Suspense, useContext, useEffect, useRef, useState } from 'react';
-import { Check, Clock, RefreshCw, X } from 'lucide-react';
+import { Check, Clock, Play, RefreshCw, X } from 'lucide-react';
 import type { AdminTaskCode, ReviewStatus, TaskReview } from '@itp/types';
 import { approveTask, getAdminTaskReviews, requestRework } from '../../api/admin';
 import type { ApiError } from '../../api/errors';
 import { TASK_STATUS_LABELS } from '../../lib/adminLabels';
 import { formatIstDateTime } from '../../lib/formatDateTime';
+import { getWorkspaceApi } from '../../runtimes/local/localWorkspace';
 import CollapsibleMarkdown from '../CollapsibleMarkdown/CollapsibleMarkdown';
 import LoaderOverlay from '../Common/LoadingState';
 import { ErrorState } from '../Common/ErrorState';
@@ -23,10 +24,13 @@ function formatDuration(totalSeconds: number): string {
 }
 
 const SubmissionBrowser = lazy(() => import('../SubmissionBrowser/SubmissionBrowser'));
+const MentorRunWorkspace = lazy(() => import('../MentorRunWorkspace/MentorRunWorkspace'));
 
 type AdminCodePanelProps = {
   traineeId: string;
   taskTitle: string;
+  /** The task's day, e.g. "postgresql-day-01"; run metadata only. */
+  dayId?: string | null;
   code: AdminTaskCode | null;
   isLoading: boolean;
   error: ApiError | null;
@@ -38,6 +42,7 @@ type AdminCodePanelProps = {
 export default function AdminCodePanel({
   traineeId,
   taskTitle,
+  dayId = null,
   code,
   isLoading,
   error,
@@ -86,6 +91,11 @@ export default function AdminCodePanel({
     headingRef.current?.scrollIntoView({ block: 'nearest' });
   }, []);
 
+  // Code vs. run: the run view is a disposable copy of the submission and closes on unmount.
+  const [view, setView] = useState<'code' | 'run'>('code');
+  // A dead Run button in the web build would be misleading, so it only appears where it works.
+  const canRun = code !== null && code.files.length > 0 && getWorkspaceApi() !== null;
+
   const handleApprove = async () => {
     if (!code || isApproving) return;
     setIsApproving(true);
@@ -100,6 +110,7 @@ export default function AdminCodePanel({
       onReviewSuccess?.(code.taskId, 'approved');
       setIsApproveModalOpen(false);
       setApproveSuggestion('');
+      setView('code');
     } catch (err) {
       showToast({
         message: err instanceof Error ? err.message : 'Failed to approve task.',
@@ -167,6 +178,7 @@ export default function AdminCodePanel({
       setIsReworkModalOpen(false);
       showToast({ message: 'Rework requested with feedback', variant: 'success' });
       onReviewSuccess?.(code.taskId, 'rework');
+      setView('code');
     } catch (err) {
       setReworkError(err instanceof Error ? err.message : 'Failed to submit rework request.');
     } finally {
@@ -238,6 +250,21 @@ export default function AdminCodePanel({
         </div>
 
         <div className={styles.headerRight}>
+          {code && canRun && (
+            <button
+              type="button"
+              className={
+                view === 'run' ? `${styles.runToggle} ${styles.runToggleActive}` : styles.runToggle
+              }
+              onClick={() => setView((current) => (current === 'run' ? 'code' : 'run'))}
+              title={view === 'run' ? 'Back to the submission' : 'Run a copy of the submitted code'}
+              aria-pressed={view === 'run'}
+            >
+              <Play size={14} aria-hidden="true" />
+              {view === 'run' ? 'View code' : 'Run'}
+            </button>
+          )}
+
           {code && isSubmitted && (
             <div className={styles.reviewActions}>
               <button
@@ -375,7 +402,18 @@ export default function AdminCodePanel({
           />
         )}
 
-        {code && (
+        {code && view === 'run' && (
+          <Suspense fallback={<LoaderOverlay label="Opening run view…" />}>
+            <MentorRunWorkspace
+              code={code}
+              traineeId={traineeId}
+              dayId={dayId}
+              onClose={() => setView('code')}
+            />
+          </Suspense>
+        )}
+
+        {code && view === 'code' && (
           <Suspense fallback={<LoaderOverlay label="Opening viewer…" />}>
             <SubmissionBrowser
               key={code.taskId}

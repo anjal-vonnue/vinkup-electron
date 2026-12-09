@@ -10,6 +10,8 @@ type EditorTabsProps = {
   onActivate: (path: string) => void;
   onClose: (path: string) => void;
   onCloseAll: () => void;
+  /** Mentor review: every submitted file stays open, so closing is hidden. */
+  closable?: boolean;
 };
 
 function nameOf(path: string): string {
@@ -28,6 +30,7 @@ export default function EditorTabs({
   onActivate,
   onClose,
   onCloseAll,
+  closable = true,
 }: EditorTabsProps) {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -119,7 +122,7 @@ export default function EditorTabs({
                 className={styles.tabButton}
                 onClick={() => onActivate(path)}
                 onMouseDown={(event: MouseEvent<HTMLButtonElement>) => {
-                  if (event.button === 1) onClose(path);
+                  if (event.button === 1 && closable) onClose(path);
                 }}
                 onKeyDown={(event) => handleKeyDown(event, index)}
               >
@@ -129,48 +132,52 @@ export default function EditorTabs({
               </button>
 
               {isDirty && <span className={styles.dirtyDot} aria-label="Unsaved changes" />}
-              <button
-                type="button"
-                className={isDirty ? styles.closeButtonDirty : styles.closeButton}
-                aria-label={`Close ${name}`}
-                onClick={() => onClose(path)}
-              >
-                <X size={12} aria-hidden="true" />
-              </button>
+              {closable && (
+                <button
+                  type="button"
+                  className={isDirty ? styles.closeButtonDirty : styles.closeButton}
+                  aria-label={`Close ${name}`}
+                  onClick={() => onClose(path)}
+                >
+                  <X size={12} aria-hidden="true" />
+                </button>
+              )}
             </div>
           );
         })}
       </div>
 
-      <div className={styles.menuWrapper}>
-        <button
-          ref={kebabButtonRef}
-          type="button"
-          aria-label="Tab options"
-          aria-haspopup="menu"
-          aria-expanded={isMenuOpen}
-          className={styles.kebabButton}
-          onClick={() => setIsMenuOpen((open) => !open)}
-        >
-          <MoreVertical size={14} aria-hidden="true" />
-        </button>
+      {closable && (
+        <div className={styles.menuWrapper}>
+          <button
+            ref={kebabButtonRef}
+            type="button"
+            aria-label="Tab options"
+            aria-haspopup="menu"
+            aria-expanded={isMenuOpen}
+            className={styles.kebabButton}
+            onClick={() => setIsMenuOpen((open) => !open)}
+          >
+            <MoreVertical size={14} aria-hidden="true" />
+          </button>
 
-        {isMenuOpen && (
-          <div ref={menuRef} role="menu" className={styles.menu} onKeyDown={handleMenuKeyDown}>
-            <button
-              type="button"
-              role="menuitem"
-              className={styles.menuItem}
-              onClick={() => {
-                closeMenu();
-                onCloseAll();
-              }}
-            >
-              Close all tabs
-            </button>
-          </div>
-        )}
-      </div>
+          {isMenuOpen && (
+            <div ref={menuRef} role="menu" className={styles.menu} onKeyDown={handleMenuKeyDown}>
+              <button
+                type="button"
+                role="menuitem"
+                className={styles.menuItem}
+                onClick={() => {
+                  closeMenu();
+                  onCloseAll();
+                }}
+              >
+                Close all tabs
+              </button>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

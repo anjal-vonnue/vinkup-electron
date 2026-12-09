@@ -2,7 +2,7 @@ import type { DayStatus } from './dashboard';
 import type { FlagEventType } from './activity';
 import type { ProfileData } from './profile';
 import type { TypingStats } from './typingTest';
-import type { ReviewStatus, TaskFile, TaskStatus } from './tasks';
+import type { ReviewStatus, TaskFile, TaskRuntime, TaskStatus } from './tasks';
 
 export type TraineeIntegrityItem = {
   traineeId: string;
@@ -113,6 +113,12 @@ export type AdminTaskCode = {
   files: TaskFile[]; // Latest submitted files, never the live working copy
   codeUpdatedAt: string | null;
   lastSubmittedAt: string | null;
+  /** How the task runs, so a mentor can execute the submission in the review panel. */
+  runtime: TaskRuntime;
+  /** Node only: what Run types into the terminal, e.g. "npm test". */
+  runCommand: string | null;
+  /** SQL only: schema and seed data the runtime loads first. */
+  setupSql: string | null;
 };
 
 /** One feedback-bearing review for a trainee (feedback text is not empty). */

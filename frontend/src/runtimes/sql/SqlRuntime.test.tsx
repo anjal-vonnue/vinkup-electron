@@ -24,8 +24,12 @@ const database = {
   reset: vi.fn(() => Promise.resolve()),
   retry: vi.fn(),
 };
+const sqlDatabaseArgs = vi.hoisted(() => ({ calls: [] as Array<[unknown, unknown]> }));
 vi.mock('./useSqlDatabase', () => ({
-  useSqlDatabase: () => ({ ...database.state, reset: database.reset, retry: database.retry }),
+  useSqlDatabase: (setupSql: unknown, storageName: unknown) => {
+    sqlDatabaseArgs.calls.push([setupSql, storageName]);
+    return { ...database.state, reset: database.reset, retry: database.retry };
+  },
 }));
 
 const runner = {
@@ -92,10 +96,10 @@ function RunnerProbe() {
   );
 }
 
-function renderRuntime() {
+function renderRuntime(props: { storageNameOverride?: string | null } = {}) {
   return render(
     <RunnerProvider>
-      <SqlRuntime task={sqlTaskFixture} isVisible />
+      <SqlRuntime task={sqlTaskFixture} isVisible {...props} />
       <RunnerProbe />
     </RunnerProvider>
   );
@@ -137,10 +141,24 @@ beforeEach(() => {
   selected = null;
   selectionListener = null;
   setModelMarkers.mockClear();
+  sqlDatabaseArgs.calls.length = 0;
 });
 
 // --- tests -------------------------------------------------------------------------------------
 
+describe('SqlRuntime database', () => {
+  it('uses the trainee’s saved database when no override is given', () => {
+    renderRuntime();
+
+    expect(sqlDatabaseArgs.calls[0]).toEqual([sqlTaskFixture.setupSql, 'itp-sql-u1-t-sql']);
+  });
+
+  it('runs a mentor submission in memory when the storage name is overridden', () => {
+    renderRuntime({ storageNameOverride: null });
+
+    expect(sqlDatabaseArgs.calls[0]).toEqual([sqlTaskFixture.setupSql, null]);
+  });
+});
 describe('SqlRuntime runner', () => {
   it('is disabled while the database starts', () => {
     database.state = { status: 'starting' };

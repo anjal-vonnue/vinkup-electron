@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
-import type { AdminTaskCode } from '@itp/types';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { AdminTaskCode, DesktopApi } from '@itp/types';
 import { approveTask, getAdminTaskReviews, requestRework } from '../../api/admin';
 import { ApiError } from '../../api/errors';
 import AdminCodePanel from './AdminCodePanel';
@@ -10,6 +10,17 @@ vi.mock('../../api/admin', () => ({
   approveTask: vi.fn(),
   requestRework: vi.fn(),
   getAdminTaskReviews: vi.fn().mockResolvedValue([]),
+}));
+
+// The run pane has its own suite; here we only check the panel opens and closes it.
+vi.mock('../MentorRunWorkspace/MentorRunWorkspace', () => ({
+  default: ({ onClose }: { onClose: () => void }) => (
+    <div data-testid="mentor-run-view">
+      <button type="button" onClick={onClose}>
+        Stub close run
+      </button>
+    </div>
+  ),
 }));
 
 const code: AdminTaskCode = {
@@ -28,6 +39,9 @@ const code: AdminTaskCode = {
   codeUpdatedAt: '2026-10-02T12:12:00.000Z',
   lastSubmittedAt: null,
   timeSpentSeconds: 0,
+  runtime: 'browser',
+  runCommand: null,
+  setupSql: null,
 };
 
 function renderPanel(overrides: Partial<Parameters<typeof AdminCodePanel>[0]> = {}) {
@@ -44,6 +58,10 @@ function renderPanel(overrides: Partial<Parameters<typeof AdminCodePanel>[0]> = 
   render(<AdminCodePanel {...props} />);
   return props;
 }
+
+afterEach(() => {
+  delete (window as { desktop?: DesktopApi }).desktop;
+});
 
 describe('AdminCodePanel', () => {
   it('shows the task, its state, instructions and the submission file tree', async () => {
@@ -87,6 +105,38 @@ describe('AdminCodePanel', () => {
     expect(
       screen.queryByRole('button', { name: /run|save|reset|submit/i })
     ).not.toBeInTheDocument();
+  });
+
+  it('hides the Run button when the desktop workspace API is unavailable', () => {
+    renderPanel();
+
+    expect(screen.queryByRole('button', { name: 'Run' })).not.toBeInTheDocument();
+  });
+
+  it('opens a read-only run view and returns to the submission', async () => {
+    const user = userEvent.setup();
+    window.desktop = { workspace: {} } as unknown as DesktopApi;
+    renderPanel();
+
+    await user.click(screen.getByRole('button', { name: 'Run' }));
+
+    expect(await screen.findByTestId('mentor-run-view')).toBeInTheDocument();
+    expect(screen.queryByRole('treeitem', { name: /index\.html/ })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'View code' }));
+
+    expect(await screen.findByRole('treeitem', { name: /index\.html/ })).toBeInTheDocument();
+  });
+
+  it('closes the run view when the close button inside it is used', async () => {
+    const user = userEvent.setup();
+    window.desktop = { workspace: {} } as unknown as DesktopApi;
+    renderPanel();
+
+    await user.click(screen.getByRole('button', { name: 'Run' }));
+    await user.click(await screen.findByRole('button', { name: 'Stub close run' }));
+
+    expect(await screen.findByRole('treeitem', { name: /index\.html/ })).toBeInTheDocument();
   });
 
   it('says when the code is starter code', () => {

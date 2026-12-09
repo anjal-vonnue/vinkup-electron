@@ -1,6 +1,12 @@
 /* Header on top, the task content fills the rest of the screen */
 .page {
-  height: 100%;
+  /*
+   * The root is only as tall as its content (min-height: 100%) so long pages keep a
+   * sticky header, which means `height: 100%` here cannot resolve. A viewport unit
+   * makes the page fill the screen again without constraining the document.
+   */
+  height: 100vh;
+  height: 100dvh;
   display: grid;
   grid-template-rows: auto 1fr;
   background-color: var(--color-bg-page);

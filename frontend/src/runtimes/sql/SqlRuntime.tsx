@@ -17,7 +17,16 @@ import { useAuth } from '../../context/Useauth';
 import { sqlStorageName } from './sqlStorageName';
 
 // isVisible is accepted and not used: nothing here needs to measure itself.
-type SqlRuntimeProps = { task: TaskResponse; isVisible: boolean };
+type SqlRuntimeProps = {
+  task: TaskResponse;
+  isVisible: boolean;
+  /**
+   * Mentor review passes null so the submitted SQL runs in an in-memory database:
+   * two trainees' submissions for the same task must never share tables.
+   * Omitted = the trainee's own saved database.
+   */
+  storageNameOverride?: string | null;
+};
 
 const MARKER_OWNER = 'sql-run';
 const MARKER_SEVERITY_ERROR = 8; // monaco.MarkerSeverity.Error
@@ -39,9 +48,10 @@ function footerText(run: SqlRun | null): string {
   return `Last run: ${count} ${count === 1 ? 'statement' : 'statements'} · ${run.result.durationMs} ms`;
 }
 
-export default function SqlRuntime({ task }: SqlRuntimeProps) {
+export default function SqlRuntime({ task, storageNameOverride }: SqlRuntimeProps) {
   const { user } = useAuth();
-  const storageName = user ? sqlStorageName(user.id, task.id) : null;
+  const derivedStorageName = user ? sqlStorageName(user.id, task.id) : null;
+  const storageName = storageNameOverride === undefined ? derivedStorageName : storageNameOverride;
   const database = useSqlDatabase(task.setupSql, storageName);
   const runner = useSqlRunner(database.status === 'ready' ? database.db : null);
   const editorRef = useEditorRef();
@@ -196,6 +206,14 @@ export default function SqlRuntime({ task }: SqlRuntimeProps) {
           title="Your tables are kept only until you leave this page: the database is open in another tab, or the browser blocked storage."
         >
           Not saved
+        </span>
+      )}
+      {database.status === 'ready' && storageNameOverride === null && (
+        <span
+          className={styles.pill}
+          title="Mentor review: this database lives only on this page, so two submissions never share tables."
+        >
+          Temporary copy
         </span>
       )}
       {database.status === 'failed' && (

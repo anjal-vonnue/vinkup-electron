@@ -18,7 +18,14 @@ type CodeEditorProps = {
   onCursorChange: (line: number, column: number) => void;
   onSave: () => void;
   onRun: () => void;
+  /**
+   * Mentor review: the code is a snapshot of a submission. Paste blocking and its
+   * PASTE_BLOCKED flag only exist for the trainee editor, so they are skipped here.
+   */
+  readOnly?: boolean;
 };
+
+const IGNORE_BLOCKED_PASTE = (): void => {};
 
 type MarkdownViewMode = 'edit' | 'preview' | 'split';
 
@@ -50,6 +57,7 @@ export default function CodeEditor({
   onCursorChange,
   onSave,
   onRun,
+  readOnly = false,
 }: CodeEditorProps) {
   const editorRef = useEditorRef();
   const isDark = useAppTheme();
@@ -119,7 +127,7 @@ export default function CodeEditor({
   usePasteBlock({
     editor: editorInstance,
     container,
-    onBlocked: reportBlockedPaste,
+    onBlocked: readOnly ? IGNORE_BLOCKED_PASTE : reportBlockedPaste,
   });
 
   function syncMarkdown(instance: editor.IStandaloneCodeEditor) {
@@ -157,7 +165,7 @@ export default function CodeEditor({
       onCursorChangeRef.current(event.position.lineNumber, event.position.column);
     });
 
-    instance.focus();
+    if (!readOnly) instance.focus();
   }
 
   function handleChange(value: string) {
@@ -241,6 +249,8 @@ export default function CodeEditor({
               scrollBeyondLastLine: false,
               padding: { top: 16, bottom: 16 },
               fixedOverflowWidgets: true,
+              readOnly,
+              domReadOnly: readOnly,
               ariaLabel: `${path} code editor`,
             }}
           />
