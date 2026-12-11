@@ -1,6 +1,6 @@
 import { useState, useContext } from 'react';
 import { ToastContext } from '../Toast';
-import { FolderOpen, FilePlus, FolderPlus, RefreshCw, ChevronsDownUp } from 'lucide-react';
+import { FolderOpen, FilePlus, FolderPlus, RefreshCw, ChevronsDownUp, Import } from 'lucide-react';
 import { buildFileTree, type TreeNode } from '../../lib/buildFileTree';
 import NewFolderInput from '../NewFolderInput';
 import {
@@ -15,16 +15,20 @@ import {
 import ConfirmDialog from '../ConfirmDialog';
 import FileTree from '../FileTree';
 import NewFileInput from '../NewFileInput';
+import ImportFilesModal, { type ImportedFile } from '../ImportFilesModal';
 import { planRelocation } from '../../lib/relocatePath';
+import { uniqueImportPath } from '../../lib/uniqueImportPath';
 import styles from './FilesPanel.module.css';
 
 type FilesPanelProps = {
   onRefresh: () => void;
+  /** Enables the Import button. Leave unset where importing doesn't make sense (checkpoints). */
+  currentTaskId?: string;
 };
 
 type Creating = { kind: 'file' | 'folder'; parent: string };
 
-export default function FilesPanel({ onRefresh }: FilesPanelProps) {
+export default function FilesPanel({ onRefresh, currentTaskId }: FilesPanelProps) {
   const state = useWorkspaceState();
   const dispatch = useWorkspaceDispatch();
 
@@ -34,6 +38,8 @@ export default function FilesPanel({ onRefresh }: FilesPanelProps) {
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [pendingMove, setPendingMove] = useState<{ from: string; to: string } | null>(null);
   const [isMoving, setIsMoving] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importTargetFolder, setImportTargetFolder] = useState('');
 
   const toastContext = useContext(ToastContext);
   const showToast = toastContext?.show ?? (() => {});
@@ -113,6 +119,25 @@ export default function FilesPanel({ onRefresh }: FilesPanelProps) {
     });
   }
 
+  function openImport(targetFolder: string) {
+    setImportTargetFolder(targetFolder);
+    setImportOpen(true);
+  }
+
+  function handleImported(files: ImportedFile[]) {
+    if (files.length === 0) {
+      showToast({ message: 'That task has no saved files.', variant: 'error' });
+      return;
+    }
+    const taken = new Set(Object.keys(state.files));
+    for (const { path, content, label } of files) {
+      const importedPath = importTargetFolder ? `${importTargetFolder}/${path}` : path;
+      const target = uniqueImportPath(importedPath, label, taken);
+      taken.add(target);
+      dispatch({ type: 'fileCreated', path: target, content, open: false });
+    }
+  }
+
   const moveName = pendingMove ? pendingMove.from.slice(pendingMove.from.lastIndexOf('/') + 1) : '';
   const moveDestination =
     pendingMove && pendingMove.to.includes('/')
@@ -141,6 +166,16 @@ export default function FilesPanel({ onRefresh }: FilesPanelProps) {
           >
             <FolderPlus size={14} aria-hidden="true" />
           </button>
+          {currentTaskId && (
+            <button
+              type="button"
+              aria-label="Import files from a completed task"
+              title="Import files"
+              onClick={() => openImport('')}
+            >
+              <Import size={14} aria-hidden="true" />
+            </button>
+          )}
           <button type="button" aria-label="Reload files from server" onClick={onRefresh}>
             <RefreshCw size={14} aria-hidden="true" />
           </button>
@@ -187,6 +222,9 @@ export default function FilesPanel({ onRefresh }: FilesPanelProps) {
         onRenameCancel={() => setRenamingPath(null)}
         onNewFile={(node) => setCreating({ kind: 'file', parent: node.path })}
         onNewFolder={(node) => setCreating({ kind: 'folder', parent: node.path })}
+        onImport={(node) => {
+          if (node.type === 'folder') openImport(node.path);
+        }}
         onMove={handleMove}
       />
 
@@ -214,6 +252,15 @@ export default function FilesPanel({ onRefresh }: FilesPanelProps) {
       >
         Open tabs and unsaved changes move with it.
       </ConfirmDialog>
+
+      {currentTaskId && importOpen && (
+        <ImportFilesModal
+          open={importOpen}
+          currentTaskId={currentTaskId}
+          onClose={() => setImportOpen(false)}
+          onImport={handleImported}
+        />
+      )}
     </div>
   );
 }

@@ -1,0 +1,192 @@
+.dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(600px, calc(100vw - 32px));
+  max-height: min(720px, calc(100vh - 32px));
+  height: min(720px, calc(100vh - 32px));
+  padding: 0;
+  border: 1px solid var(--color-border-card);
+  border-radius: 12px;
+  background-color: var(--color-bg-card);
+  color: var(--color-text-primary);
+  box-shadow: 0 8px 24px var(--color-overlay-scrim);
+}
+
+.dialog::backdrop {
+  background-color: var(--color-overlay-scrim);
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: 20px;
+}
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.title {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.description {
+  margin-top: 4px;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+
+.closeButton {
+  padding: 2px 6px;
+  color: var(--color-text-secondary);
+  font-size: 22px;
+  line-height: 1;
+}
+
+.courseTabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--color-border-card);
+}
+
+.tab,
+.activeTab {
+  flex-shrink: 0;
+  padding: 6px 10px;
+  border-radius: 6px;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+
+.activeTab {
+  background: var(--color-accent-purple);
+  color: var(--color-text-on-accent);
+}
+
+.list {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-top: 8px;
+}
+
+.day {
+  border-bottom: 1px solid var(--color-border-card);
+}
+
+.dayButton {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 4px;
+  color: var(--color-text-primary);
+  text-align: left;
+  font-size: 14px;
+}
+
+.taskList {
+  position: relative;
+  min-height: 48px;
+  padding: 0 4px 8px 12px;
+}
+
+.taskRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+
+.importButton {
+  flex-shrink: 0;
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: var(--color-bg-button-secondary);
+  color: var(--color-text-primary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.importButton:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.emptyState {
+  padding: 20px 4px;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.taskFiles {
+  padding: 0 4px 12px 12px;
+}
+
+.treeWrap {
+  position: relative;
+  min-height: 80px;
+}
+
+.selectAll {
+  margin: 4px 12px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.footer {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border-card);
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+
+.footerActions {
+  display: flex;
+  gap: 8px;
+}
+
+.footerButton,
+.footerImportButton {
+  padding: 7px 12px;
+  border-radius: 6px;
+  color: var(--color-text-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.footerButton {
+  background: var(--color-bg-button-secondary);
+}
+
+.footerImportButton {
+  background: var(--color-accent-purple);
+  color: var(--color-text-on-accent);
+}
+
+.footerImportButton:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}

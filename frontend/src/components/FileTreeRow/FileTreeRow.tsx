@@ -6,6 +6,7 @@ import {
   Trash2,
   FilePlus,
   FolderPlus,
+  Import,
   Pencil,
 } from 'lucide-react';
 import type { TreeNode } from '../../lib/buildFileTree';
@@ -28,10 +29,13 @@ type FileTreeRowProps = {
   onRenameCancel?: () => void;
   onNewFile?: () => void;
   onNewFolder?: () => void;
+  onImport?: () => void;
   onStartRename?: () => void;
   draggable?: boolean;
   isDragging?: boolean;
   isDropTarget?: boolean;
+  checkState?: 'checked' | 'unchecked' | 'indeterminate';
+  onToggleSelect?: () => void;
 };
 
 function FileTreeRow({
@@ -49,10 +53,13 @@ function FileTreeRow({
   onRenameCancel,
   onNewFile,
   onNewFolder,
+  onImport,
   onStartRename,
   draggable,
   isDragging,
   isDropTarget,
+  checkState,
+  onToggleSelect,
 }: FileTreeRowProps) {
   const isFolder = node.type === 'folder';
 
@@ -100,6 +107,20 @@ function FileTreeRow({
       onClick={handleActivate}
       data-path={node.path}
     >
+      {checkState && (
+        <input
+          type="checkbox"
+          className={styles.checkbox}
+          checked={checkState === 'checked'}
+          ref={(element) => {
+            if (element) element.indeterminate = checkState === 'indeterminate';
+          }}
+          tabIndex={-1}
+          aria-label={`Select ${node.name}`}
+          onClick={(event) => event.stopPropagation()}
+          onChange={() => onToggleSelect?.()}
+        />
+      )}
       {isFolder ? (
         <>
           {isExpanded ? (
@@ -143,6 +164,17 @@ function FileTreeRow({
               onClick={stop(onNewFolder)}
             >
               <FolderPlus size={14} aria-hidden="true" />
+            </button>
+          )}
+          {isFolder && onImport && (
+            <button
+              type="button"
+              className={styles.actionButton}
+              aria-label={`Import files into ${node.name}`}
+              title="Import files"
+              onClick={stop(onImport)}
+            >
+              <Import size={14} aria-hidden="true" />
             </button>
           )}
           {onStartRename && (

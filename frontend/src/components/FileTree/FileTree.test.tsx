@@ -52,6 +52,18 @@ describe('FileTree', () => {
     expect(onToggleFolder).toHaveBeenCalledWith('src');
   });
 
+  it('offers folder import actions only when an import handler is supplied', async () => {
+    const user = userEvent.setup();
+    const onImport = vi.fn();
+    renderTree({ onImport });
+
+    await user.click(screen.getByRole('button', { name: 'Import files into src' }));
+    expect(onImport).toHaveBeenCalledWith(nodes[0]);
+    expect(
+      screen.queryByRole('button', { name: 'Import files into c.js' })
+    ).not.toBeInTheDocument();
+  });
+
   it('supports Down/Right/Left/Enter keyboard navigation', () => {
     const { onToggleFolder, onOpenFile } = renderTree({ expandedFolders: new Set(['src']) });
 
@@ -81,6 +93,39 @@ describe('FileTree', () => {
   it('shows the dirty dot with its accessible label', () => {
     renderTree({ dirtyPaths: new Set(['c.js']) });
     expect(screen.getByLabelText('Unsaved changes')).toBeInTheDocument();
+  });
+
+  it('shows partial folder selection and invokes selection callbacks', async () => {
+    const user = userEvent.setup();
+    const onToggleSelect = vi.fn();
+    renderTree({
+      expandedFolders: new Set(['src', 'src/utils']),
+      selectedPaths: new Set(['src/a.js']),
+      onToggleSelect,
+    });
+
+    const srcCheckbox = screen.getByRole('checkbox', { name: 'Select src' });
+    expect(srcCheckbox).toBePartiallyChecked();
+
+    await user.click(srcCheckbox);
+    expect(onToggleSelect).toHaveBeenCalledWith(nodes[0]);
+
+    const srcRow = screen.getByText('src').closest('[role="treeitem"]') as HTMLElement;
+    srcRow.focus();
+    fireEvent.keyDown(srcRow, { key: ' ' });
+    expect(onToggleSelect).toHaveBeenLastCalledWith(nodes[0]);
+  });
+
+  it('keeps Enter for folder expansion in selection mode', () => {
+    const onToggleSelect = vi.fn();
+    const { onToggleFolder } = renderTree({ onToggleSelect });
+
+    const srcRow = screen.getByText('src').closest('[role="treeitem"]') as HTMLElement;
+    srcRow.focus();
+    fireEvent.keyDown(srcRow, { key: 'Enter' });
+
+    expect(onToggleFolder).toHaveBeenCalledWith('src');
+    expect(onToggleSelect).not.toHaveBeenCalled();
   });
 
   it('calls onDelete on the Delete key', () => {

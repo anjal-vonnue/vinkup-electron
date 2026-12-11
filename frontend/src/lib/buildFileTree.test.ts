@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildFileTree } from './buildFileTree';
+import { buildFileTree, collectFilePaths } from './buildFileTree';
 
 describe('buildFileTree', () => {
   it('returns an empty array for no paths', () => {
@@ -43,5 +43,13 @@ describe('buildFileTree', () => {
     const src = tree[0];
     if (src.type !== 'folder') throw new Error('expected a folder');
     expect(src.fileCount).toBe(3);
+  });
+
+  it('collects a file node and all files under a folder node', () => {
+    const tree = buildFileTree(['src/a.js', 'src/utils/b.js', 'c.js']);
+    const src = tree[0];
+    if (src.type !== 'folder') throw new Error('expected a folder');
+    expect(collectFilePaths(src)).toEqual(['src/utils/b.js', 'src/a.js']);
+    expect(collectFilePaths(tree[1])).toEqual(['c.js']);
   });
 });

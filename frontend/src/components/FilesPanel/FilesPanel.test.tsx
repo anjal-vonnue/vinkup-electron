@@ -5,11 +5,31 @@ import { WorkspaceProvider } from '../../pages/TaskPage/state/WorkspaceContext';
 import { taskCodeFixture } from '../../test/fixtures/task';
 import FilesPanel from './FilesPanel';
 
-function renderPanel() {
+vi.mock('../ImportFilesModal', () => ({
+  default: ({
+    open,
+    onImport,
+  }: {
+    open: boolean;
+    onImport: (files: { path: string; content: string; label: string }[]) => void;
+  }) =>
+    open ? (
+      <button
+        type="button"
+        onClick={() =>
+          onImport([{ path: 'src/app.js', content: 'imported', label: 'html_day1_task1' }])
+        }
+      >
+        Import sample selection
+      </button>
+    ) : null,
+}));
+
+function renderPanel(currentTaskId?: string) {
   const onRefresh = vi.fn();
   render(
     <WorkspaceProvider code={taskCodeFixture}>
-      <FilesPanel onRefresh={onRefresh} />
+      <FilesPanel onRefresh={onRefresh} currentTaskId={currentTaskId} />
     </WorkspaceProvider>
   );
   return { onRefresh };
@@ -66,5 +86,16 @@ describe('FilesPanel', () => {
 
     await user.click(screen.getByRole('button', { name: 'Reload files from server' }));
     expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('imports selected files under the folder that opened the picker', async () => {
+    const user = userEvent.setup();
+    renderPanel('current-task');
+
+    await user.click(screen.getByRole('button', { name: 'Import files into assets' }));
+    await user.click(screen.getByRole('button', { name: 'Import sample selection' }));
+    await user.click(await screen.findByText('src'));
+
+    expect(await screen.findByText('app.js')).toBeInTheDocument();
   });
 });
