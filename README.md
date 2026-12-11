@@ -159,6 +159,7 @@ Training-platform/
 | [Setup guide](docs/setup-guide.md)                     | Running the project locally, step by step                            |
 | [Conventions](docs/conventions.md)                     | How we write code, commit and review; read before your first PR      |
 | [Architecture overview](docs/architecture-overview.md) | How the system fits together: frontend flow, backend layers, hosting |
+| [CI and desktop releases](docs/ci-cd.md)               | GitHub Actions checks, signed Linux releases and GPG secrets         |
 | [Desktop documentation](docs/desktop/README.md)        | Electron architecture, IPC, local runtimes and desktop-specific APIs |
 | [API reference](docs/api-specifications.md)            | Every endpoint, with requests, responses and errors                  |
 | [Database](docs/database.md)                           | ER diagram and data dictionary                                       |
