@@ -1,7 +1,6 @@
 import { useState, useContext } from 'react';
 import { ToastContext } from '../Toast';
 import { FolderOpen, FilePlus, FolderPlus, RefreshCw, ChevronsDownUp, Import } from 'lucide-react';
-import type { TaskFile } from '@itp/types';
 import { buildFileTree, type TreeNode } from '../../lib/buildFileTree';
 import NewFolderInput from '../NewFolderInput';
 import {
@@ -16,7 +15,7 @@ import {
 import ConfirmDialog from '../ConfirmDialog';
 import FileTree from '../FileTree';
 import NewFileInput from '../NewFileInput';
-import ImportFilesModal from '../ImportFilesModal';
+import ImportFilesModal, { type ImportedFile } from '../ImportFilesModal';
 import { planRelocation } from '../../lib/relocatePath';
 import { uniqueImportPath } from '../../lib/uniqueImportPath';
 import styles from './FilesPanel.module.css';
@@ -119,13 +118,13 @@ export default function FilesPanel({ onRefresh, currentTaskId }: FilesPanelProps
     });
   }
 
-  function handleImported(files: TaskFile[], label: string) {
+  function handleImported(files: ImportedFile[]) {
     if (files.length === 0) {
       showToast({ message: 'That task has no saved files.', variant: 'error' });
       return;
     }
     const taken = new Set(Object.keys(state.files));
-    for (const { path, content } of files) {
+    for (const { path, content, label } of files) {
       const target = uniqueImportPath(path, label, taken);
       taken.add(target);
       dispatch({ type: 'fileCreated', path: target, content, open: false });

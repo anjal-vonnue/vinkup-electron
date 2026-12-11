@@ -97,3 +97,9 @@
 .rowDragging {
   opacity: 0.5;
 }
+
+.checkbox {
+  margin: 0 6px 0 0;
+  flex-shrink: 0;
+  cursor: pointer;
+}

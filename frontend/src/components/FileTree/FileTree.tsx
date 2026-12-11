@@ -1,5 +1,5 @@
 import { useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
-import type { TreeNode } from '../../lib/buildFileTree';
+import { collectFilePaths, type TreeNode } from '../../lib/buildFileTree';
 import FileTreeRow from '../FileTreeRow';
 import styles from './FileTree.module.css';
 
@@ -18,6 +18,9 @@ type FileTreeProps = {
   onNewFile?: (node: TreeNode) => void;
   onNewFolder?: (node: TreeNode) => void;
   onMove?: (fromPath: string, targetFolder: string) => void;
+  /** Selection mode: a checkbox on every row; a folder selects all files inside it. */
+  selectedPaths?: ReadonlySet<string>;
+  onToggleSelect?: (node: TreeNode) => void;
 };
 
 type FlatRow = { node: TreeNode; depth: number };
@@ -42,6 +45,15 @@ function parentPathOf(path: string): string | null {
   return slashIndex === -1 ? null : path.slice(0, slashIndex);
 }
 
+function checkStateOf(
+  node: TreeNode,
+  selected: ReadonlySet<string>
+): 'checked' | 'unchecked' | 'indeterminate' {
+  const paths = collectFilePaths(node);
+  const count = paths.filter((path) => selected.has(path)).length;
+  return count === 0 ? 'unchecked' : count === paths.length ? 'checked' : 'indeterminate';
+}
+
 export default function FileTree({
   nodes,
   activePath,
@@ -57,6 +69,8 @@ export default function FileTree({
   onNewFile,
   onNewFolder,
   onMove,
+  selectedPaths = new Set<string>(),
+  onToggleSelect,
 }: FileTreeProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const rows = flatten(nodes, expandedFolders, 0);
@@ -176,6 +190,10 @@ export default function FileTree({
       case 'Enter':
       case ' ': {
         event.preventDefault();
+        if (event.key === ' ' && onToggleSelect) {
+          onToggleSelect(row.node);
+          break;
+        }
         if (row.node.type === 'folder') {
           onToggleFolder(row.node.path);
         } else {
@@ -256,6 +274,8 @@ export default function FileTree({
           draggable={Boolean(onMove)}
           isDragging={row.node.path === dragPath}
           isDropTarget={dropTarget !== null && dropTarget !== '' && row.node.path === dropTarget}
+          checkState={onToggleSelect ? checkStateOf(row.node, selectedPaths) : undefined}
+          onToggleSelect={onToggleSelect ? () => onToggleSelect(row.node) : undefined}
         />
       ))}
     </div>

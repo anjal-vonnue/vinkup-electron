@@ -32,6 +32,8 @@ type FileTreeRowProps = {
   draggable?: boolean;
   isDragging?: boolean;
   isDropTarget?: boolean;
+  checkState?: 'checked' | 'unchecked' | 'indeterminate';
+  onToggleSelect?: () => void;
 };
 
 function FileTreeRow({
@@ -53,6 +55,8 @@ function FileTreeRow({
   draggable,
   isDragging,
   isDropTarget,
+  checkState,
+  onToggleSelect,
 }: FileTreeRowProps) {
   const isFolder = node.type === 'folder';
 
@@ -100,6 +104,20 @@ function FileTreeRow({
       onClick={handleActivate}
       data-path={node.path}
     >
+      {checkState && (
+        <input
+          type="checkbox"
+          className={styles.checkbox}
+          checked={checkState === 'checked'}
+          ref={(element) => {
+            if (element) element.indeterminate = checkState === 'indeterminate';
+          }}
+          tabIndex={-1}
+          aria-label={`Select ${node.name}`}
+          onClick={(event) => event.stopPropagation()}
+          onChange={() => onToggleSelect?.()}
+        />
+      )}
       {isFolder ? (
         <>
           {isExpanded ? (

@@ -1,19 +1,20 @@
 import { useEffect, useRef, useState, type MouseEvent, type SyntheticEvent } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
-import type { DayTask, TaskFile } from '@itp/types';
+import { useQuery } from '@tanstack/react-query';
 import { getCourseDays } from '../../api/courses';
 import { getDayTasks } from '../../api/days';
-import { getTaskCode } from '../../api/tasks';
 import { CURRICULUM_COURSES } from '../../constants/courses';
 import { ErrorState } from '../Common/ErrorState';
 import LoaderOverlay from '../Common/LoadingState';
+import TaskFiles from './TaskFiles';
 import styles from './ImportFilesModal.module.css';
+
+export type ImportedFile = { path: string; content: string; label: string };
 
 type ImportFilesModalProps = {
   open: boolean;
   currentTaskId: string;
   onClose: () => void;
-  onImport: (files: TaskFile[], label: string) => void;
+  onImport: (files: ImportedFile[]) => void;
 };
 
 export default function ImportFilesModal({
@@ -25,8 +26,8 @@ export default function ImportFilesModal({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [selectedCourseId, setSelectedCourseId] = useState(CURRICULUM_COURSES[0]?.id ?? '');
   const [expandedDayId, setExpandedDayId] = useState<string | null>(null);
-  const [loadingTaskId, setLoadingTaskId] = useState<string | null>(null);
-  const [taskErrorId, setTaskErrorId] = useState<string | null>(null);
+  const [expandedTaskIds, setExpandedTaskIds] = useState<ReadonlySet<string>>(new Set());
+  const [selection, setSelection] = useState<Record<string, ImportedFile>>({});
   const daysQuery = useQuery({
     queryKey: ['import-files', 'course-days', selectedCourseId],
     queryFn: () => getCourseDays(selectedCourseId),
@@ -40,10 +41,6 @@ export default function ImportFilesModal({
     },
     enabled: open && Boolean(expandedDayId),
   });
-  const taskCodeMutation = useMutation({
-    mutationFn: getTaskCode,
-  });
-
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
@@ -64,19 +61,19 @@ export default function ImportFilesModal({
     setExpandedDayId(dayId);
   }
 
-  async function handleTaskClick(task: DayTask, dayNumber: number) {
-    setLoadingTaskId(task.id);
-    setTaskErrorId(null);
-    try {
-      const result = await taskCodeMutation.mutateAsync(task.id);
-      const label = `${selectedCourseId}_day${dayNumber}_task${task.sequenceOrder}`;
-      onImport(result.files, label);
-      onClose();
-    } catch {
-      setTaskErrorId(task.id);
-    } finally {
-      setLoadingTaskId(null);
-    }
+  function toggleTask(taskId: string) {
+    setExpandedTaskIds((previous) => {
+      const next = new Set(previous);
+      if (next.has(taskId)) next.delete(taskId);
+      else next.add(taskId);
+      return next;
+    });
+  }
+
+  function handleImportSelected() {
+    onImport(Object.values(selection));
+    setSelection({});
+    onClose();
   }
 
   async function retryDays() {
@@ -178,26 +175,30 @@ export default function ImportFilesModal({
                         <p className={styles.emptyState}>No completed tasks yet.</p>
                       ) : (
                         completedTasks.map((task) => (
-                          <div key={task.id} className={styles.taskRow}>
-                            <span>{task.title}</span>
-                            {taskErrorId === task.id ? (
-                              <ErrorState
-                                title="Unable to load files"
-                                message=""
-                                onRetry={() => void handleTaskClick(task, day.dayNumber)}
-                                retryLabel="Retry"
-                              />
-                            ) : (
+                          <section key={task.id}>
+                            <div className={styles.taskRow}>
+                              <span>{task.title}</span>
                               <button
                                 type="button"
                                 className={styles.importButton}
-                                disabled={loadingTaskId !== null}
-                                onClick={() => void handleTaskClick(task, day.dayNumber)}
+                                aria-expanded={expandedTaskIds.has(task.id)}
+                                aria-label={`${expandedTaskIds.has(task.id) ? 'Hide' : 'Show'} files for ${task.title}`}
+                                onClick={() => toggleTask(task.id)}
                               >
-                                {loadingTaskId === task.id ? 'Loading…' : 'Import'}
+                                {expandedTaskIds.has(task.id) ? 'Hide files' : 'Select files'}
                               </button>
+                            </div>
+                            {expandedTaskIds.has(task.id) && (
+                              <div className={styles.taskFiles}>
+                                <TaskFiles
+                                  taskId={task.id}
+                                  label={`${selectedCourseId}_day${day.dayNumber}_task${task.sequenceOrder}`}
+                                  selection={selection}
+                                  setSelection={setSelection}
+                                />
+                              </div>
                             )}
-                          </div>
+                          </section>
                         ))
                       )}
                     </div>
@@ -207,6 +208,27 @@ export default function ImportFilesModal({
             })
           )}
         </div>
+        <footer className={styles.footer}>
+          <span>{Object.keys(selection).length} files selected</span>
+          <div className={styles.footerActions}>
+            <button
+              type="button"
+              className={styles.footerButton}
+              disabled={Object.keys(selection).length === 0}
+              onClick={() => setSelection({})}
+            >
+              Clear
+            </button>
+            <button
+              type="button"
+              className={styles.footerImportButton}
+              disabled={Object.keys(selection).length === 0}
+              onClick={handleImportSelected}
+            >
+              Import selected
+            </button>
+          </div>
+        </footer>
       </div>
     </dialog>
   );

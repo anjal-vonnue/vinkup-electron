@@ -64,3 +64,8 @@ export function buildFileTree(paths: string[]): TreeNode[] {
 
   return toNodes(root);
 }
+
+/** Every file path at or below a node (a file returns just itself). */
+export function collectFilePaths(node: TreeNode): string[] {
+  return node.type === 'file' ? [node.path] : node.children.flatMap(collectFilePaths);
+}
