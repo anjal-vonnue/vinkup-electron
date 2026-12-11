@@ -15,6 +15,7 @@ import type {
 } from '@itp/types';
 import { mockDayContents } from '../../api/dayOverview';
 import { catalogDays, catalogTaskCode, findCatalogTask } from '../../api/mockTasks';
+import { workspaceForDay } from '../../api/mockTasks/starters';
 import { todayKey } from '../../lib/platformDate';
 import type { CreateTraineeRequest } from '@itp/types';
 
@@ -390,11 +391,20 @@ export function buildAdminFlags(traineeId: string): AdminFlagEvent[] | null {
 
 /* ---------- GET /admin/trainees/:traineeId/tasks/:taskId/code ---------- */
 
-function mockWorkLine(path: string): string {
-  if (path.endsWith('.html')) return '<!-- mock: trainee work saved here -->';
-  if (path.endsWith('.css')) return '/* mock: trainee work saved here */';
-  if (path.endsWith('.sql') || path.endsWith('.prisma')) return '-- mock: trainee work saved here';
-  return '// mock: trainee work saved here';
+/**
+ * The marker only exists to make mock "saved work" look different from the starter file.
+ * It must never land on a file where a trailing comment changes the meaning — a `//` in
+ * package.json/tsconfig.json makes npm reject the whole workspace.
+ */
+function mockWorkLine(path: string): string | null {
+  const name = path.split('/').pop() ?? path;
+  if (name.endsWith('.json')) return null;
+  if (name.endsWith('.html')) return '<!-- mock: trainee work saved here -->';
+  if (name.endsWith('.css')) return '/* mock: trainee work saved here */';
+  if (name.endsWith('.sql')) return '-- mock: trainee work saved here';
+  // Prisma schemas use // comments, like JS/TS.
+  if (/\.(js|jsx|ts|tsx|prisma)$/.test(name)) return '// mock: trainee work saved here';
+  return null;
 }
 
 export type AdminTaskCodeResult =
@@ -407,6 +417,13 @@ export function buildAdminTaskCode(traineeId: string, taskId: string): AdminTask
   const found = findCatalogTask(taskId);
   const starter = catalogTaskCode(taskId);
   if (!found || !starter) return { kind: 'no-task' };
+
+  const workspace = workspaceForDay(found.day.dayId);
+  const runFields = {
+    runtime: workspace.runtime,
+    runCommand: workspace.runCommand,
+    setupSql: workspace.setupSql,
+  };
 
   const row = buildTaskRows(t).find((r) => r.taskId === taskId);
 
@@ -427,13 +444,18 @@ export function buildAdminTaskCode(traineeId: string, taskId: string): AdminTask
         codeUpdatedAt: null,
         lastSubmittedAt: null,
         timeSpentSeconds: 0,
+        ...runFields,
       },
     };
   }
 
-  const files: TaskFile[] = starter.files.map((file, index) =>
-    index === 0 ? { ...file, content: `${file.content}\n${mockWorkLine(file.path)}\n` } : file
-  );
+  // Mark the first file that can safely take a comment, so "saved work" is visibly different
+  // from the starter without breaking JSON/config files (package.json comes first for Node).
+  const markerIndex = starter.files.findIndex((file) => mockWorkLine(file.path) !== null);
+  const files: TaskFile[] = starter.files.map((file, index) => {
+    const marker = index === markerIndex ? mockWorkLine(file.path) : null;
+    return marker ? { ...file, content: `${file.content}\n${marker}\n` } : file;
+  });
 
   return {
     kind: 'ok',
@@ -450,6 +472,7 @@ export function buildAdminTaskCode(traineeId: string, taskId: string): AdminTask
       codeUpdatedAt: row.codeUpdatedAt,
       lastSubmittedAt: row.lastSubmittedAt,
       timeSpentSeconds: 0,
+      ...runFields,
     },
   };
 }

@@ -279,6 +279,9 @@ export class AdminService {
       codeUpdatedAt: progress?.code_updated_at?.toISOString() ?? null,
       lastSubmittedAt: progress?.last_submitted_at?.toISOString() ?? null,
       timeSpentSeconds: progress?.time_spent_seconds ?? 0,
+      runtime: task.runtime,
+      runCommand: task.run_command,
+      setupSql: task.setup_sql,
     };
   };
 

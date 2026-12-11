@@ -421,7 +421,7 @@ describe('GET /api/admin/trainees/:traineeId/tasks/:taskId/code', () => {
   it('returns the starter files when the trainee never saved', async () => {
     const code = await getAs<AdminTaskCode>(codeUrl(a.id, TASK.html1Main), admin.cookie);
 
-    expect(code).toEqual({
+    expect(code).toMatchObject({
       taskId: TASK.html1Main,
       title: 'Profile page',
       status: 'not_started',
@@ -432,6 +432,8 @@ describe('GET /api/admin/trainees/:traineeId/tasks/:taskId/code', () => {
       codeUpdatedAt: null,
       lastSubmittedAt: null,
     });
+    // The mentor review panel needs the task's run details to execute the submission.
+    expect(code).toMatchObject({ runtime: 'browser', runCommand: null, setupSql: null });
   });
 
   it('returns the trainee’s saved files', async () => {

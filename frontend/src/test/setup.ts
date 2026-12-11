@@ -63,7 +63,7 @@ vi.mock('@monaco-editor/react', () => ({
   }: {
     path?: string;
     theme?: string;
-    options?: { ariaLabel?: string };
+    options?: { ariaLabel?: string; readOnly?: boolean };
     onMount?: (editor: typeof fakeEditor, monaco: typeof fakeMonaco) => void;
     onChange?: (value: string) => void;
   }) {
@@ -76,6 +76,7 @@ vi.mock('@monaco-editor/react', () => ({
       'aria-label': options?.ariaLabel,
       'data-path': path,
       'data-theme': theme,
+      'data-readonly': options?.readOnly ? 'true' : 'false',
       onChange: (event: ChangeEvent<HTMLTextAreaElement>) => onChange?.(event.target.value),
     });
   },

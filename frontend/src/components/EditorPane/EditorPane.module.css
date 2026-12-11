@@ -4,6 +4,10 @@
   min-width: 0;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
+  /* One column that can never exceed the pane. Without this the implicit `auto`
+     column grows to the tab strip's max-content width (sum of every open tab), so
+     a submission with many files makes the editor and tabs wider than the pane. */
+  grid-template-columns: minmax(0, 1fr);
   overflow: hidden;
   background-color: var(--color-bg-base);
 }

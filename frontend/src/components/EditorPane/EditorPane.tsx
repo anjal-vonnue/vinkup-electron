@@ -18,9 +18,11 @@ type EditorPaneProps = {
   taskId: string;
   onSave: () => void;
   onRun: () => void;
+  /** Mentor review: a read-only look at a submitted snapshot. */
+  readOnly?: boolean;
 };
 
-export default function EditorPane({ taskId, onSave, onRun }: EditorPaneProps) {
+export default function EditorPane({ taskId, onSave, onRun, readOnly = false }: EditorPaneProps) {
   const state = useWorkspaceState();
   const markWork = useMarkWork();
   const dispatch = useWorkspaceDispatch();
@@ -52,6 +54,7 @@ export default function EditorPane({ taskId, onSave, onRun }: EditorPaneProps) {
         openPaths={state.openPaths}
         activePath={state.activePath}
         dirtyPaths={dirtyPaths}
+        closable={!readOnly}
         onActivate={(path) => dispatch({ type: 'tabActivated', path })}
         onClose={(path) => dispatch({ type: 'tabClosed', path })}
         onCloseAll={() => dispatch({ type: 'allTabsClosed' })}
@@ -77,6 +80,7 @@ export default function EditorPane({ taskId, onSave, onRun }: EditorPaneProps) {
         <CodeEditor
           taskId={taskId}
           path={state.activePath}
+          readOnly={readOnly}
           onChange={(path, content) => {
             markWork();
             dispatch({ type: 'fileEdited', path, content });

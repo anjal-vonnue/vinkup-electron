@@ -15,9 +15,10 @@ const noop = () => {};
 type HarnessProps = {
   path?: string;
   onChange?: (path: string, content: string) => void;
+  readOnly?: boolean;
 };
 
-function Harness({ path = 'a.ts', onChange = noop }: HarnessProps) {
+function Harness({ path = 'a.ts', onChange = noop, readOnly = false }: HarnessProps) {
   return (
     <ToastProvider>
       <EditorProvider>
@@ -28,6 +29,7 @@ function Harness({ path = 'a.ts', onChange = noop }: HarnessProps) {
           onCursorChange={noop}
           onSave={noop}
           onRun={noop}
+          readOnly={readOnly}
         />
       </EditorProvider>
     </ToastProvider>
@@ -110,6 +112,20 @@ describe('CodeEditor', () => {
     render(<Harness />);
 
     expect(screen.getByLabelText(editorLabel())).toBeInTheDocument();
+  });
+
+  it('makes the editor read-only for mentor review, without stealing focus', () => {
+    render(<Harness readOnly />);
+
+    expect(screen.getByLabelText(editorLabel())).toHaveAttribute('data-readonly', 'true');
+    expect(fakeEditor.focus).not.toHaveBeenCalled();
+  });
+
+  it('leaves the trainee editor editable and focused', () => {
+    render(<Harness />);
+
+    expect(screen.getByLabelText(editorLabel())).toHaveAttribute('data-readonly', 'false');
+    expect(fakeEditor.focus).toHaveBeenCalled();
   });
 
   it('calls onChange with the path and new value when typing in the stub', async () => {

@@ -30,7 +30,9 @@
 /* Practical questions mirror the curriculum task workspace: the workspace takes
    every remaining pixel instead of scrolling. */
 .attemptPageFill {
-  height: 100%;
+  /* The root is content-height (for sticky headers), so fill the viewport explicitly. */
+  height: 100vh;
+  height: 100dvh;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
 }

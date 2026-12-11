@@ -30,6 +30,13 @@ describe('EditorTabs', () => {
     expect(screen.getAllByRole('tab')).toHaveLength(2);
   });
 
+  it('offers no way to close tabs when they are not closable', () => {
+    renderTabs({ closable: false });
+
+    expect(screen.queryByRole('button', { name: /^Close / })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Tab options' })).not.toBeInTheDocument();
+  });
+
   it('marks the active tab with aria-selected', () => {
     renderTabs();
     expect(screen.getByRole('tab', { name: /a\.ts/ })).toHaveAttribute('aria-selected', 'true');

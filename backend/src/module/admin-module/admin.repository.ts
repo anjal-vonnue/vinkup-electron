@@ -49,6 +49,9 @@ export class AdminRepository {
         sequence_order: true,
         instructions_markdown: true,
         starter_files: true,
+        runtime: true,
+        run_command: true,
+        setup_sql: true,
       },
     });
 

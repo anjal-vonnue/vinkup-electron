@@ -10,12 +10,15 @@ import EditorPane from './EditorPane';
 
 const noop = () => {};
 
-function renderPane(code: TaskCodeResponse = taskCodeFixture) {
+function renderPane(
+  code: TaskCodeResponse = taskCodeFixture,
+  options: { readOnly?: boolean } = {}
+) {
   return render(
     <ToastProvider>
       <WorkspaceProvider code={code}>
         <EditorProvider>
-          <EditorPane taskId="t-1" onSave={noop} onRun={noop} />
+          <EditorPane taskId="t-1" onSave={noop} onRun={noop} readOnly={options.readOnly} />
         </EditorProvider>
       </WorkspaceProvider>
     </ToastProvider>
@@ -39,6 +42,13 @@ describe('EditorPane', () => {
     renderPane(code);
 
     expect(screen.getByText(/images can.t be edited here\./i)).toBeInTheDocument();
+  });
+
+  it('hides the tab close controls in read-only review mode', () => {
+    renderPane(undefined, { readOnly: true });
+
+    expect(screen.queryByRole('button', { name: /^Close / })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Tab options' })).not.toBeInTheDocument();
   });
 
   it('dispatches fileEdited when typing in the stub editor', async () => {

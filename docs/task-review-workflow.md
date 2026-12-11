@@ -216,6 +216,11 @@ Admin:
   feedback before calling the API. Already reviewed tasks show `Approved` /
   `Rework requested` instead of the action buttons. Success refreshes the trainee, code and
   feedback resources.
+- **Run (desktop app only)** — the code panel header offers **Run**, which swaps the read-only
+  submission browser for a two-pane review workspace: the submitted files in a read-only
+  editor on the left and the task's own runtime on the right (preview/console for
+  HTML/CSS/JS/React, terminal/preview for Node/Prisma/PostgreSQL, results/messages for SQL).
+  See [Running a submission](#running-a-submission).
 - **Feedbacks tab** — on the trainee detail page, lists every feedback-bearing review
   newest first. It can group by task (latest feedback prominent, older rounds expandable)
   or show a flat timeline, and shows an empty state before the first review.
@@ -223,6 +228,36 @@ Admin:
 The admin API client deliberately uses distinct function names (`approveTask`,
 `requestRework`, `getAdminTaskReviews`, `getAdminTraineeFeedback`) so the review calls are
 easy to mock in component tests.
+
+### Running a submission
+
+`Run` executes the **submitted snapshot** with the same runtimes the trainee uses, inside a
+workspace of its own:
+
+- The frontend derives a mentor workspace id with `mentorRunWorkspaceId` (`mentor-<taskId>`),
+  so the desktop app builds a separate folder and separate databases
+  (`vinkup_mentor_*`). The trainee's workspace and submission are never opened or modified.
+- `mentorRunTask` maps `AdminTaskCode` onto the `TaskResponse` the runtimes expect. PostgreSQL
+  course tasks send `requiresPostgres: true`; Prisma tasks are still detected from
+  `prisma/schema.prisma` inside the submission.
+- The editor is read-only (`CodeEditor readOnly`), tabs cannot be closed (`EditorTabs
+closable={false}`) and paste-block/flag reporting is skipped, so a mentor review never logs
+  a `PASTE_BLOCKED` flag against the trainee.
+- SQL tasks run in an **in-memory** database (`SqlRuntime storageNameOverride={null}`), so two
+  trainees' submissions for the same task never share tables.
+- Closing the run view unmounts `MentorRunWorkspace`, which calls
+  `desktop.workspace.close(workspaceId)`; the dependency cache keeps the next run fast.
+- Without the desktop API the Run button is not rendered at all.
+
+Limitations of a mentor run:
+
+- PostgreSQL course submissions carry `.sql` text, not the trainee's database state, so
+  queries over data the trainee seeded return nothing unless the script seeds it too.
+- Prisma/PostgreSQL runs create fresh `vinkup_mentor_*` databases; anything hardcoded to
+  `support_tickets` will not match.
+- Node tasks need Node on the mentor's machine, and the first run per task installs
+  dependencies.
+- The in-app SQL engine is PGlite, not PostgreSQL, so planner output and extensions differ.
 
 ## Tests
 
@@ -241,7 +276,12 @@ Frontend:
   action and Escape.
 - `AdminFeedbackList.test.tsx` — empty state, grouped view, older-feedback expansion and
   timeline view.
-- `AdminCodePanel.test.tsx` — review actions, required rework feedback, approved/rework badges.
+- `AdminCodePanel.test.tsx` — review actions, required rework feedback, approved/rework badges,
+  and the Run/View code toggle (hidden without the desktop workspace API).
+- `MentorRunWorkspace.test.tsx` — read-only submission tabs, runtime wiring, SQL in-memory
+  database, workspace cleanup on unmount and the in-view close button.
+- `mentorRunWorkspace.test.ts` — workspace id limits, PostgreSQL detection, task mapping and
+  initial tabs.
 - `AdminTraineePage.test.tsx` — Feedbacks tab content, newest-first data and empty state.
 - `DayOverviewPage.test.tsx`, `TasModal.test.tsx`, `AdminTaskList.test.tsx`,
   `SubmitTaskButton.test.tsx` — status tags, clickable rework feedback, review pills and the

@@ -1,6 +1,8 @@
 /* Header on top, the browser fills the rest of the window */
 .page {
-  height: 100%;
+  /* The root is content-height (for sticky headers), so fill the viewport explicitly. */
+  height: 100vh;
+  height: 100dvh;
   display: grid;
   grid-template-rows: auto 1fr;
   background-color: var(--color-bg-page);

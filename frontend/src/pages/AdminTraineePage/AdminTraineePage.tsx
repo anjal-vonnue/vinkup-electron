@@ -354,6 +354,7 @@ function TraineeDetail({
                     key={selectedTaskId}
                     traineeId={traineeId}
                     taskTitle={selectedTask?.title ?? 'Task code'}
+                    dayId={selectedTask?.dayId ?? null}
                     code={code.data ?? null}
                     isLoading={code.isPending}
                     error={code.error}

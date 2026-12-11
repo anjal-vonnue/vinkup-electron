@@ -438,6 +438,9 @@ describe('AdminTraineePage', () => {
       codeUpdatedAt: null,
       lastSubmittedAt: null,
       timeSpentSeconds: 0,
+      runtime: 'browser',
+      runCommand: null,
+      setupSql: null,
     });
     renderPage();
 
