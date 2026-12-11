@@ -6,6 +6,7 @@ import {
   Trash2,
   FilePlus,
   FolderPlus,
+  Import,
   Pencil,
 } from 'lucide-react';
 import type { TreeNode } from '../../lib/buildFileTree';
@@ -28,6 +29,7 @@ type FileTreeRowProps = {
   onRenameCancel?: () => void;
   onNewFile?: () => void;
   onNewFolder?: () => void;
+  onImport?: () => void;
   onStartRename?: () => void;
   draggable?: boolean;
   isDragging?: boolean;
@@ -51,6 +53,7 @@ function FileTreeRow({
   onRenameCancel,
   onNewFile,
   onNewFolder,
+  onImport,
   onStartRename,
   draggable,
   isDragging,
@@ -161,6 +164,17 @@ function FileTreeRow({
               onClick={stop(onNewFolder)}
             >
               <FolderPlus size={14} aria-hidden="true" />
+            </button>
+          )}
+          {isFolder && onImport && (
+            <button
+              type="button"
+              className={styles.actionButton}
+              aria-label={`Import files into ${node.name}`}
+              title="Import files"
+              onClick={stop(onImport)}
+            >
+              <Import size={14} aria-hidden="true" />
             </button>
           )}
           {onStartRename && (

@@ -39,6 +39,7 @@ export default function FilesPanel({ onRefresh, currentTaskId }: FilesPanelProps
   const [pendingMove, setPendingMove] = useState<{ from: string; to: string } | null>(null);
   const [isMoving, setIsMoving] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [importTargetFolder, setImportTargetFolder] = useState('');
 
   const toastContext = useContext(ToastContext);
   const showToast = toastContext?.show ?? (() => {});
@@ -118,6 +119,11 @@ export default function FilesPanel({ onRefresh, currentTaskId }: FilesPanelProps
     });
   }
 
+  function openImport(targetFolder: string) {
+    setImportTargetFolder(targetFolder);
+    setImportOpen(true);
+  }
+
   function handleImported(files: ImportedFile[]) {
     if (files.length === 0) {
       showToast({ message: 'That task has no saved files.', variant: 'error' });
@@ -125,7 +131,8 @@ export default function FilesPanel({ onRefresh, currentTaskId }: FilesPanelProps
     }
     const taken = new Set(Object.keys(state.files));
     for (const { path, content, label } of files) {
-      const target = uniqueImportPath(path, label, taken);
+      const importedPath = importTargetFolder ? `${importTargetFolder}/${path}` : path;
+      const target = uniqueImportPath(importedPath, label, taken);
       taken.add(target);
       dispatch({ type: 'fileCreated', path: target, content, open: false });
     }
@@ -164,7 +171,7 @@ export default function FilesPanel({ onRefresh, currentTaskId }: FilesPanelProps
               type="button"
               aria-label="Import files from a completed task"
               title="Import files"
-              onClick={() => setImportOpen(true)}
+              onClick={() => openImport('')}
             >
               <Import size={14} aria-hidden="true" />
             </button>
@@ -215,6 +222,9 @@ export default function FilesPanel({ onRefresh, currentTaskId }: FilesPanelProps
         onRenameCancel={() => setRenamingPath(null)}
         onNewFile={(node) => setCreating({ kind: 'file', parent: node.path })}
         onNewFolder={(node) => setCreating({ kind: 'folder', parent: node.path })}
+        onImport={(node) => {
+          if (node.type === 'folder') openImport(node.path);
+        }}
         onMove={handleMove}
       />
 

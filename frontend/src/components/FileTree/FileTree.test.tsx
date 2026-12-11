@@ -52,6 +52,18 @@ describe('FileTree', () => {
     expect(onToggleFolder).toHaveBeenCalledWith('src');
   });
 
+  it('offers folder import actions only when an import handler is supplied', async () => {
+    const user = userEvent.setup();
+    const onImport = vi.fn();
+    renderTree({ onImport });
+
+    await user.click(screen.getByRole('button', { name: 'Import files into src' }));
+    expect(onImport).toHaveBeenCalledWith(nodes[0]);
+    expect(
+      screen.queryByRole('button', { name: 'Import files into c.js' })
+    ).not.toBeInTheDocument();
+  });
+
   it('supports Down/Right/Left/Enter keyboard navigation', () => {
     const { onToggleFolder, onOpenFile } = renderTree({ expandedFolders: new Set(['src']) });
 
