@@ -529,7 +529,7 @@ export default function TaskWorkspace({ task }: TaskWorkspaceProps) {
                     <InstructionsPanel markdown={task.instructionsMarkdown} />
                   </>
                 }
-                files={<FilesPanel onRefresh={refreshFiles} />}
+                files={<FilesPanel onRefresh={refreshFiles} currentTaskId={task.id} />}
               />
             </div>
           )}
