@@ -27,6 +27,7 @@ import { CheckpointAttemptGate } from './routes/CheckpointAttemptGate';
 import LoaderOverlay from './components/Common/LoadingState';
 import CertificatePage from './pages/CertificatePage';
 import CertificateVerificationPage from './pages/CertificateVerificationPage/CertificateVerificationPage';
+import AppExitDialog from './components/AppExitDialog/AppExitDialog';
 
 const TaskPage = lazy(() => import('./pages/TaskPage'));
 const AdminTraineesPage = lazy(() => import('./pages/AdminTraineesPage'));
@@ -208,6 +209,7 @@ export default function App() {
               <Route path="/verify-certificate" element={<CertificateVerificationPage />} />
               <Route path="*" element={<NotFoundPage />} />
             </Routes>
+            <AppExitDialog />
             {ReactQueryDevtools && (
               <Suspense fallback={null}>
                 <ReactQueryDevtools initialIsOpen={false} buttonPosition="bottom-left" />

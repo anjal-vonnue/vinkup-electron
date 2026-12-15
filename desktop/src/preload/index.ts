@@ -22,6 +22,17 @@ import type {
 const api: DesktopApi = {
   app: {
     getInfo: () => ipcRenderer.invoke('app:get-info') as Promise<DesktopAppInfo>,
+    onExitRequested: (listener: () => void) => {
+      const handler = (): void => {
+        listener();
+      };
+      ipcRenderer.on('app:exit-requested', handler);
+      return () => {
+        ipcRenderer.removeListener('app:exit-requested', handler);
+      };
+    },
+    confirmExit: () => ipcRenderer.invoke('app:confirm-exit') as Promise<void>,
+    cancelExit: () => ipcRenderer.invoke('app:cancel-exit') as Promise<void>,
   },
   auth: {
     getState: () => ipcRenderer.invoke('auth:get-state') as Promise<DesktopAuthState>,
