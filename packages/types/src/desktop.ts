@@ -226,6 +226,16 @@ export interface RunApi {
 export interface DesktopApi {
   app: {
     getInfo: () => Promise<DesktopAppInfo>;
+    /**
+     * Sent when the user tries to close the main window (for example with Alt+F4).
+     * The window stays open until the renderer confirms or cancels the exit.
+     * Returns an unsubscribe function.
+     */
+    onExitRequested: (listener: () => void) => () => void;
+    /** Closes the app through the normal shutdown and cleanup path. */
+    confirmExit: () => Promise<void>;
+    /** Keeps the app running and dismisses the exit confirmation. */
+    cancelExit: () => Promise<void>;
   };
   /**
    * Google sign-in runs in the system browser. The renderer only receives the

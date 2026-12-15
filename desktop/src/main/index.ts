@@ -86,6 +86,12 @@ let loginPendingForOverlayTransition = false;
 const SHUTDOWN_CLEANUP_TIMEOUT_MS = 5_000;
 let isShutdownStarted = false;
 let isQuitReady = false;
+/** The renderer's exit confirmation is open; further close requests are ignored. */
+let isExitConfirmationPending = false;
+/** The user confirmed the exit, so the next window close must be allowed. */
+let isExitConfirmed = false;
+/** The renderer is loaded and can be asked to show the exit confirmation. */
+let isExitConfirmationReady = false;
 
 // Set the name before `ready` so userData, cache and config use the product name.
 app.setName(APP_NAME);
@@ -371,6 +377,11 @@ function createWorkspaceManager(dependencyCache: DependencyCacheManager): Worksp
 }
 
 function createMainWindow(): BrowserWindow {
+  // A fresh window has not loaded the renderer yet, so nothing can confirm an exit.
+  isExitConfirmationReady = false;
+  isExitConfirmationPending = false;
+  isExitConfirmed = false;
+
   const display = screen.getPrimaryDisplay();
   const { x, y, width, height } = display.bounds;
   const window = new BrowserWindow({
@@ -413,7 +424,27 @@ function createMainWindow(): BrowserWindow {
     app.quit();
   });
 
-  window.on('close', () => {
+  window.webContents.on('did-finish-load', () => {
+    isExitConfirmationReady = true;
+    // A reload removes the renderer's dialog; allow the next close to show it again.
+    isExitConfirmationPending = false;
+  });
+
+  window.webContents.on('render-process-gone', () => {
+    // Without a renderer no one can confirm the exit, so closing must keep working.
+    isExitConfirmationReady = false;
+    isExitConfirmationPending = false;
+  });
+
+  window.on('close', (event) => {
+    if (!isQuitReady && isExitConfirmationReady && !isExitConfirmed) {
+      event.preventDefault();
+      if (isExitConfirmationPending) return;
+      isExitConfirmationPending = true;
+      sendToRenderer('app:exit-requested', undefined);
+      return;
+    }
+
     resourcesBrowser?.dispose();
     resourcesBrowser = null;
     void workspaceManager?.closeAll();
@@ -507,6 +538,23 @@ function registerIpcHandlers(): void {
   ipcMain.handle('app:get-info', (event) => {
     assertTrustedSender(event);
     return getAppInfo();
+  });
+
+  ipcMain.handle('app:confirm-exit', (event) => {
+    assertTrustedSender(event);
+    assertMainWindowSender(event);
+    if (isExitConfirmed) return;
+    isExitConfirmed = true;
+    isExitConfirmationPending = false;
+    // app.quit() runs the existing before-quit cleanup before windows close.
+    app.quit();
+  });
+
+  ipcMain.handle('app:cancel-exit', (event) => {
+    assertTrustedSender(event);
+    assertMainWindowSender(event);
+    if (isExitConfirmed) return;
+    isExitConfirmationPending = false;
   });
 
   ipcMain.handle('window:set-fullscreen', (event, value: unknown) => {
